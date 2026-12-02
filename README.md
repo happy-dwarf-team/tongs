@@ -15,7 +15,7 @@ Everything is off until you turn it on. The pipe opens only with `enabled = true
 and mouse need `input = true`, and console commands and save loads, the only way Tongs changes
 game state, need the **Game calls** module. Only programs of the Windows user running the game
 can connect, and there is no network listener (except an opt-in loopback socket under Wine).
-Details: [docs/safety.md](docs/safety.md).
+Details: [Safety](https://anvil.happydwarf.dev/plugins/tongs/#safety).
 
 ## What it can do
 
@@ -42,15 +42,15 @@ Python, MCP) and the services for other plugins: [docs/clients.md](docs/clients.
 
 1. [Install Anvil](https://anvil.happydwarf.dev/docs/install/), then
    [install the plugin](https://anvil.happydwarf.dev/docs/install-plugins/): **Install** on the
-   **Catalog** tab of Anvil Manager, the
+   **Catalog** page of Anvil Manager, the
    [Steam Workshop mod](https://steamcommunity.com/sharedfiles/filedetails/?id=3826695093), or
    `tongs-windows-x64.zip` from the [latest release](https://github.com/happy-dwarf-team/tongs/releases/latest)
    extracted into `<EU4>/anvil/plugins/`.
-2. Turn it on on the Manager's **Settings** tab or in `anvil/data/tongs/settings.toml`:
+2. Turn it on on the Manager's **Plugins** page or in `anvil/data/tongs/settings.toml`:
    `enabled = true`, and `input = true` for the keyboard, mouse and camera.
 3. Start the game and load a save.
 
-To uninstall, click **Remove** on the **Plugins** tab, or delete the `tongs` folder.
+To uninstall, click **Remove** on the Manager's **Plugins** page, or delete the `tongs` folder.
 
 ## Quick start
 
@@ -77,12 +77,12 @@ input = true        # keyboard, mouse and navigation commands
 
 Console commands and save loads are the **Game calls** module: turn it on under Tongs in Anvil
 Manager, or with `enabled_modules = ["tongs.game_calls"]` in `anvil/anvil.toml`. Every setting,
-environment overrides and several games on one computer: [docs/settings.md](docs/settings.md).
+environment overrides and several games on one computer: [Settings](https://anvil.happydwarf.dev/plugins/tongs/#settings).
 
 ## Limitations
 
 - **Ironman and multiplayer suspend Tongs** unless you allow it there; game calls need their own
-  opt-in ([details](docs/safety.md#ironman-and-multiplayer)).
+  opt-in ([details](https://anvil.happydwarf.dev/plugins/tongs/#multiplayer-and-ironman)).
 - `save load` loads an ironman save only from an ironman game that allows game calls.
 - The translations of the settings are drafts that native speakers have not checked yet.
 
