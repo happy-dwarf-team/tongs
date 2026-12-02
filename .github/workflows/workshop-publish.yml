@@ -9,7 +9,7 @@ name: workshop-publish
 # Workshop and GitHub serve the same build. The release notes become the
 # Workshop change note, and workshop/description.md the item's description.
 #
-# Run by hand (workflow_dispatch, on main) it publishes the given release again
+# Run by hand (workflow_dispatch, from main only) it publishes the given release again
 # with the description of main: the way to update the Workshop page between
 # releases. The release must be the one in workshop/descriptor.mod, that is the
 # latest. Steam keeps the mod's version when its files are unchanged and then
@@ -35,7 +35,9 @@ permissions: {}
 
 jobs:
   publish:
-    if: vars.WORKSHOP_PUBLISH == 'true'
+    # A run by hand only from main, as in the other plugins: the Workshop content comes
+    # from main or a release tag, never from another branch (anvil#648).
+    if: vars.WORKSHOP_PUBLISH == 'true' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     environment: steam-workshop
     concurrency:

@@ -63,6 +63,14 @@ after the maintainer approves the `steam-workshop` deployment (see
 starts no workflow; without the secret the draft stays, with its files, for a
 maintainer to publish on GitHub.
 
+Before it attests the zip, the release workflow stops, leaving the draft
+unpublished, when release-please released another commit than the one the run
+started from (two pushes close together), and when the zip's `plugin.toml` has
+another `id`, `version` or `repository` than the plugin folder, the tag and this
+repository: Anvil's team's list could not list such a release. Releases are
+immutable (a repository setting): once published, a release's assets and tag
+cannot change, so a broken release is fixed by a new version.
+
 Do not edit `version.txt`, the manifest or descriptor `version` or `CHANGELOG.md` by hand;
 CMake refuses to configure when `version.txt` and `plugin/plugin.toml`
 disagree. To force a version, put `Release-As: x.y.z` in a commit body.
