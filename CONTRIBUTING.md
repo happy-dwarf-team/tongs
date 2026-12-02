@@ -77,8 +77,28 @@ disagree. To force a version, put `Release-As: x.y.z` in a commit body.
 
 ## Building and testing
 
+Visual Studio 2022 (or Build Tools) with the C++ workload, CMake 3.25 or newer, Git.
+Tongs builds with the
+[Anvil SDK](https://github.com/happy-dwarf-team/anvil/blob/main/sdk/README.md)
+(`anvil_add_plugin`, `anvil gen`, `anvil check`). The first configure downloads the SDK
+archive of the Anvil release that `cmake/AnvilSdk.cmake` pins (checked against its
+SHA-256) into `build/_deps/anvil_sdk-src`. `-DTONGS_ANVIL_SDK=<sdk>` uses an unpacked
+SDK instead, for example one installed from a local Anvil checkout
+(`cmake --install <anvil build> --component sdk`).
+
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
+cmake --install build --config Release --component plugin --prefix dist
+```
+
+The plugin folder is `build/plugin/tongs/` (`plugin.toml`, `symbols.toml`,
+`settings.toml`, `translations/`, `tongs.dll`). `ctest` includes `anvil check plugin`,
+which fails when `plugin/symbols.lock` does not match `plugin/symbols.toml`. After a
+change of the symbols, verify them against the game and rewrite the lock:
+
+```powershell
+cmake -S . -B build -DEU4_EXE="C:/Program Files (x86)/Steam/steamapps/common/Europa Universalis IV/eu4.exe"
+cmake --build build --config Release --target tongs-check
 ```

@@ -31,7 +31,7 @@ connection can instead carry notifications (see [Notifications](#notifications))
 | `subscribe KINDS [date=day\|month\|year]` | turns the connection into a stream of notifications (see [Notifications](#notifications)); `unsubscribe` ends it |
 | `unsubscribe` | on a subscribed connection: ends the notifications and answers how many were `sent`, `dropped` and `discarded`; elsewhere `not subscribed` |
 | `journal` | the command journal of this game start: `enabled`, its `path`, `lines` and `truncated` (see [Journal](#journal)) |
-| `help` | list of commands (`commands`, the first words), whether input commands are enabled and whether Anvil suspended Tongs (`suspended`, see [Safety](../README.md#safety)), and `types`: the [command type](../GLOSSARY.md) of every command by its full name (`"province open":"client_call"`): `read`, `input`, `client_call` or `game_call`, as in [commands.json](commands.json) |
+| `help` | list of commands (`commands`, the first words), whether input commands are enabled and whether Anvil suspended Tongs (`suspended`, see [Limitations](../README.md#limitations)), and `types`: the [command type](../GLOSSARY.md) of every command by its full name (`"province open":"client_call"`): `read`, `input`, `client_call` or `game_call`, as in [commands.json](commands.json) |
 
 With `input = true` in the settings, also:
 
@@ -980,7 +980,7 @@ Tongs refuses, without calling the game:
   `game_calls_ironman` / `game_calls_multiplayer`, the session's modes in which
   Anvil lets the module act;
 - `suspended`: Anvil suspended Tongs in this ironman or multiplayer game (see
-  [Safety](../README.md#safety)), before any of Tongs' own switches are asked;
+  [Limitations](../README.md#limitations)), before any of Tongs' own switches are asked;
 - `game_calls_disabled` (the module is off), `not_in_game`, `unknown_command`, `bad_command`
   (printable ASCII only; or, on the main thread, an argument the game would use
   unchecked: a province ID outside the map's 1 to `province_limit` - 1, read as
