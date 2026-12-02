@@ -344,8 +344,8 @@ game as `AGENTS.md` asks, under the lab's game lock and procedures, by the
 session that implements it, and its pull request says how; the checks below
 are the minimum. No separate task tickets.
 
-Every release also updates `docs/commands.md`, the commands table and
-"Clients" in the README, and the MCP tools.
+Every release also updates `docs/commands.md`, `docs/clients.md`, the
+overview table in the README, and the MCP tools.
 
 ### 0.19: client, sessions, counts and ready
 
