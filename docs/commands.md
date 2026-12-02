@@ -1,6 +1,6 @@
 # Tongs commands
 
-The full reference of the pipe protocol: every command and its answer, widget selectors, events, notifications and console commands. Installing, the settings and the safety rules are in the [README](../README.md).
+The full reference of the pipe protocol: every command and its answer, widget selectors, events, notifications and console commands. Installing is in the [README](../README.md), the settings in [settings.md](settings.md), the safety rules in [safety.md](safety.md) and the clients in [clients.md](clients.md).
 
 ## Commands
 
@@ -31,7 +31,7 @@ connection can instead carry notifications (see [Notifications](#notifications))
 | `subscribe KINDS [date=day\|month\|year]` | turns the connection into a stream of notifications (see [Notifications](#notifications)); `unsubscribe` ends it |
 | `unsubscribe` | on a subscribed connection: ends the notifications and answers how many were `sent`, `dropped` and `discarded`; elsewhere `not subscribed` |
 | `journal` | the command journal of this game start: `enabled`, its `path`, `lines` and `truncated` (see [Journal](#journal)) |
-| `help` | list of commands (`commands`, the first words), whether input commands are enabled and whether Anvil suspended Tongs (`suspended`, see [Limitations](../README.md#limitations)), and `types`: the [command type](../GLOSSARY.md) of every command by its full name (`"province open":"client_call"`): `read`, `input`, `client_call` or `game_call`, as in [commands.json](commands.json) |
+| `help` | list of commands (`commands`, the first words), whether input commands are enabled and whether Anvil suspended Tongs (`suspended`, see [Ironman and multiplayer](safety.md#ironman-and-multiplayer)), and `types`: the [command type](../GLOSSARY.md) of every command by its full name (`"province open":"client_call"`): `read`, `input`, `client_call` or `game_call`, as in [commands.json](commands.json) |
 
 With `input = true` in the settings, also:
 
@@ -260,7 +260,7 @@ it first (`ui click menu/menu_panel/menu_close_button`). `save load` leaves no
 menu. Apart from `DefaultConfirm` before the game, the ready wait does not look
 at windows.
 The Python client and the MCP server implement it as `ready()` and
-`tongs_ready` (see [Clients](../README.md#clients)).
+`tongs_ready` (see [clients.md](clients.md)).
 
 ## World reads
 
@@ -980,7 +980,7 @@ Tongs refuses, without calling the game:
   `game_calls_ironman` / `game_calls_multiplayer`, the session's modes in which
   Anvil lets the module act;
 - `suspended`: Anvil suspended Tongs in this ironman or multiplayer game (see
-  [Limitations](../README.md#limitations)), before any of Tongs' own switches are asked;
+  [Ironman and multiplayer](safety.md#ironman-and-multiplayer)), before any of Tongs' own switches are asked;
 - `game_calls_disabled` (the module is off), `not_in_game`, `unknown_command`, `bad_command`
   (printable ASCII only; or, on the main thread, an argument the game would use
   unchecked: a province ID outside the map's 1 to `province_limit` - 1, read as
