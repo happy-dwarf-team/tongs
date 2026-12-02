@@ -15,7 +15,7 @@ Anvil's `anvil.toml`, or its switch in Anvil Manager) for `console` and `save lo
 ## Requirements
 
 - Windows, EU4 1.37.5 (Steam) or 1.37.5.2 or 1.37.5.0 (GOG) with
-  [Anvil](https://github.com/happy-dwarf-team/anvil) 1.7 or newer (Anvil 1.15 on 1.37.5.0) and Tongs installed, `enabled = true` in `anvil/data/tongs/settings.toml`.
+  [Anvil](https://github.com/happy-dwarf-team/anvil) 1.23 or newer and Tongs installed, `enabled = true` in `anvil/data/tongs/settings.toml`.
 - [uv](https://docs.astral.sh/uv/) (recommended), or Python 3.11+ with pip.
 
 The server starts without a game; tools then answer with an error until the
