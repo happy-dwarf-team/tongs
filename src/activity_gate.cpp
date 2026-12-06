@@ -85,6 +85,12 @@ Refusal ActivityGate::TrippedRefusal(Breaker breaker) {
     return {};
 }
 
+void ActivityGate::LogRefused(const Request& request, const Refusal& refusal) {
+    if (const int level = RefusalLevel(request.command.type, false); level != 0) {
+        LogLine(request, {}, {}, level, RefusalText(refusal));
+    }
+}
+
 bool ActivityGate::Tripped(Breaker breaker) const { return tripped_[static_cast<std::size_t>(breaker)].load(); }
 
 void ActivityGate::Trip(Breaker breaker) { tripped_[static_cast<std::size_t>(breaker)].store(true); }
@@ -165,6 +171,17 @@ std::string ActivityGate::Run(const Request& request, const Plan& plan) {
     }
     if (breaker && Tripped(*breaker)) return refuse(TrippedRefusal(*breaker));
     Activity activity(*this, request, plan, breaker);
+    // expect_session again, with the turn held: another client's activity (a save load) has
+    // ended, so a load it made shows here, and nothing has been sent yet.
+    if (request.expect_session != 0) {
+        const StateSnapshot seen = h.read_state ? h.read_state() : StateSnapshot{};
+        if (!InSession(seen, request.expect_session)) {
+            if (const int level = RefusalLevel(type, false); level != 0) {
+                LogLine(request, plan.subject, {}, level, RefusalText({"session_mismatch", "the game is in another session"}));
+            }
+            return SessionMismatch(request.command.name, request.expect_session, seen);
+        }
+    }
     return plan.act(activity);
 }
 

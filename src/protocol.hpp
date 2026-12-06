@@ -304,6 +304,8 @@ struct Request {
     std::string_view line;      // the whole request, trimmed
     std::string_view argument;  // what follows the command's first word
     int client = 0;
+    // `expect_session=N`, the last word of the line, taken off `line` and `argument`; 0 without it.
+    std::uint64_t expect_session = 0;
 };
 
 // One entry of the command table: one per command name as answers print it in "command"
@@ -324,9 +326,24 @@ std::span<const Command> Commands();
 // the usage (`ui bogus`); null for an empty line or a word the table lacks.
 const Command* CommandOf(std::string_view line);
 
-// docs/commands.json: every command of the table with its type, main_thread and usage, one
-// per line. ctest checks the checked-in file against it.
+// docs/commands.json: every command of the table with its type, main_thread, usage and
+// expect_session, one per line. ctest checks the checked-in file against it.
 std::string CommandsJson();
+
+// Whether a command takes `expect_session=N` as the last word of its line: every command
+// that acts on the game (inputs, client calls, game calls) and the reads that act on the waits,
+// the pointer or a file (wait_until, cancel, release, screenshot), as the MCP server's
+// expect_pid. Such a line is refused with session_mismatch, and nothing is done, unless the
+// game is in session N: checked when the line comes, and for an activity again once it has
+// the turn, right before it acts.
+bool TakesExpectSession(const Command& command);
+
+// Whether the state `s` is in game with the session `expected`.
+bool InSession(const StateSnapshot& s, std::uint64_t expected);
+
+// The session_mismatch answer of `command`, sent with expect_session=`expected`, when the
+// game was seen in `seen`: expected and seen sessions, a detail and a hint on what to do next.
+std::string SessionMismatch(std::string_view command, std::uint64_t expected, const StateSnapshot& seen);
 
 // While a ClientScope lives on a thread, a wait_until / run_until that thread runs ends as soon as
 // `left()` says the client that sent it is gone, as a `cancel` would (run_until pauses the game

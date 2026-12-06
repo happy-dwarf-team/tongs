@@ -834,6 +834,7 @@ async def test_ready_for_the_main_menu():
         ("tongs_ui_click", {"path": "DefaultConfirm/AgreeButton"}, "selector"),
         ("tongs_ui_click", {"selectr": "x"}, "selector"),  # a near miss, from the tool's own names
         ("tongs_speed", {"speed": 5, "pid": 42}, "expect_pid"),
+        ("tongs_speed", {"speed": 5, "session": 2}, "expect_session"),
     ],
 )
 async def test_a_guessed_argument_is_refused_with_the_right_name(tool, args, meant):
@@ -995,3 +996,124 @@ async def test_a_wait_with_progress_sends_nothing_to_another_game():
     result = await call(pipe, "tongs_wait_until", {"date": "1720.1.1", "expect_pid": 41}, progress_callback=progress)
     assert result.is_error and result.structured_content["error"] == "process_mismatch"
     assert pipe.sent and all(line == "ping" for line in pipe.sent)  # neither the wait nor a subscription
+
+
+# --- expect_session ----------------------------------------------------------------
+
+
+def game_in_session(session, ping=None):
+    """A game in `session` (None: the main menu); `ping` overrides fields of the ping answer."""
+
+    def handler(line):
+        if line == "ping":
+            return {k: v for k, v in {**PING, "session": session, **(ping or {})}.items() if v != "absent"}
+        return {"ok": True, "echo": line, "pid": PING["pid"]}
+
+    return FakePipe(handler)
+
+
+async def test_tools_that_take_expect_pid_take_expect_session():
+    async with Client(build_server(FakePipe().connect)) as client:
+        listed = {t.name: t for t in (await client.list_tools()).tools}
+    for name, t in TOOLS.items():
+        props = listed[name].input_schema["properties"]
+        acts = t.type != "read" or t.effect in ("files", "waits", "control", "pointer", "raw")
+        assert ("expect_session" in props) == (acts and name != "tongs_ready"), name
+        if acts and name != "tongs_ready":
+            assert "session_mismatch" in listed[name].description and "tongs_state" in listed[name].description, name
+            # The plugin takes expect_session= on the commands of every such tool but tongs_raw.
+            assert all(COMMANDS[c]["expect_session"] for c in t.commands), name
+    assert "session_mismatch" in build_server(FakePipe().connect).instructions
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "line"),
+    [
+        ("tongs_speed", {"speed": 5}, "speed 5"),
+        ("tongs_ui_click", {"selector": "DefaultConfirm/AgreeButton"}, "ui click DefaultConfirm/AgreeButton"),
+        ("tongs_console", {"line": "echo x"}, "console echo x"),
+        ("tongs_save_load", {"name": "x"}, "save load x"),
+        ("tongs_province_open", {"province_id": 295}, "province open 295"),
+        ("tongs_cancel", {}, "cancel"),
+        ("tongs_release", {}, "release"),
+        ("tongs_wait_until", {"date": "1720.1.1", "progress": False}, "wait_until 1720.1.1"),
+    ],
+)
+async def test_expect_session_is_checked_first_and_passed_on(tool, args, line):
+    pipe = game_in_session(3)
+    result = await call(pipe, tool, {**args, "expect_pid": 42, "expect_session": 3})
+    assert not result.is_error
+    # The plugin checks it again right before the command acts, so a load in between is refused too.
+    assert pipe.sent == ["ping", f"{line} expect_session=3"] and pipe.closed == 1
+
+
+async def test_raw_line_is_sent_as_it_is_after_the_session_check():
+    pipe = game_in_session(3)
+    result = await call(pipe, "tongs_raw", {"line": "pause", "expect_session": 3})
+    assert not result.is_error and pipe.sent == ["ping", "pause"]
+
+
+async def test_another_session_is_refused_without_sending():
+    pipe = game_in_session(4)
+    result = await call(pipe, "tongs_speed", {"speed": 5, "expect_pid": 42, "expect_session": 3})
+    assert result.is_error and pipe.sent == ["ping"]
+    answer = result.structured_content
+    assert answer["ok"] is False and answer["error"] == "session_mismatch" and answer["command"] == "speed"
+    assert answer["expected"] == {"session": 3} and answer["seen"] == {"session": 4}
+    assert "nothing was sent" in answer["detail"]
+    assert answer["hint"] == "call tongs_state to see the game now, then retry with expect_session=4 if the call still fits it"
+
+
+async def test_no_game_is_another_session():
+    pipe = game_in_session(None)
+    result = await call(pipe, "tongs_key", {"name": "space", "expect_session": 1})
+    answer = result.structured_content
+    assert result.is_error and pipe.sent == ["ping"] and answer["seen"] == {"session": None}
+    assert "tongs_ready" in answer["hint"] and "no game is loaded" in answer["detail"]
+
+
+async def test_another_process_is_told_before_the_session():
+    pipe = game_in_session(4)
+    result = await call(pipe, "tongs_speed", {"speed": 5, "expect_pid": 41, "expect_session": 3})
+    assert result.is_error and result.structured_content["error"] == "process_mismatch" and pipe.sent == ["ping"]
+
+
+async def test_an_older_tongs_without_session_in_ping_is_refused():
+    pipe = game_in_session(3, {"session": "absent"})
+    result = await call(pipe, "tongs_speed", {"speed": 5, "expect_session": 3})
+    assert result.is_error and pipe.sent == ["ping"]
+    text = result.content[0].text
+    assert "older than expect_session" in text and "0.36.0" in text and "`speed` was not sent" in text
+
+
+async def test_without_expect_session_the_line_is_unchanged():
+    pipe = game_in_session(3)
+    result = await call(pipe, "tongs_speed", {"speed": 5, "expect_pid": 42})
+    assert not result.is_error and pipe.sent == ["ping", "speed 5"]
+
+
+async def test_the_plugins_own_refusal_passes_through():
+    refusal = {"ok": False, "error": "session_mismatch", "expected": {"session": 3}, "seen": {"session": 4}}
+    pipe = FakePipe(lambda line: {**PING, "session": 3} if line == "ping" else {**refusal, "command": "pause"})
+    result = await call(pipe, "tongs_pause", {"expect_session": 3})
+    assert result.is_error and result.structured_content["seen"] == {"session": 4}
+    assert pipe.sent == ["ping", "pause expect_session=3"]
+
+
+@pytest.mark.parametrize("value", [0, -1, "x", 1.5])
+async def test_a_bad_expect_session_is_refused(value):
+    pipe = game_in_session(3)
+    result = await call(pipe, "tongs_speed", {"speed": 5, "expect_session": value})
+    assert result.is_error and pipe.sent == []
+    assert result.content[0].text.startswith("tongs_speed: expect_session: ")
+
+
+async def test_a_wait_with_progress_sends_nothing_in_another_session():
+    pipe = game_in_session(4)
+
+    async def progress(*_):
+        pass
+
+    result = await call(pipe, "tongs_wait_until", {"date": "1720.1.1", "expect_session": 3}, progress_callback=progress)
+    assert result.is_error and result.structured_content["error"] == "session_mismatch"
+    assert pipe.sent and all(line == "ping" for line in pipe.sent)
