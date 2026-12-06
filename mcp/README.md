@@ -107,6 +107,27 @@ progress checks its progress connection the same way. `tongs_ready` has the
 same two arguments: there they fail the wait at once on another process.
 The check needs no plugin change: `ping` answers with `pid` and `process_start_ms`.
 
+A load replaces the game under a client in the same way: the player loads a
+save, or another client calls `tongs_save_load`. The same tools take
+`expect_session`, the `session` of `tongs_state`. The server checks it with the
+same `ping` (which answers `session` too) and, when the game is in another
+session, answers the error `session_mismatch` with `expected`, `seen` (`null`
+outside a game), `detail` and a `hint` (call `tongs_state`, then retry with the
+new session if the call still fits the game), sending nothing. Otherwise it
+adds `expect_session=N` to the command line, so the plugin checks it again
+right before the command acts (see
+[docs/commands.md](../docs/commands.md#pinning-the-session-expect_session));
+`tongs_raw` sends its line as it is. Pin `expect_pid` with it, since a new
+process counts sessions from 1 again:
+
+```json
+{"name": "tongs_ui_click", "arguments": {"selector": "DefaultConfirm/AgreeButton", "expect_pid": 21384, "expect_session": 3}}
+```
+
+A Tongs whose `ping` has no `session` is older than the option: the call is
+refused with an error, and nothing is sent. `tongs_ready` takes its own
+`session` instead.
+
 ### Other MCP clients
 
 Any client that starts stdio servers takes the same command and arguments,

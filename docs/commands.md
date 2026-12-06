@@ -16,7 +16,7 @@ These need only `enabled = true`.
 
 | Command | Answer |
 | --- | --- |
-| `ping` | plugin version, game process id (`pid`) and its creation time (`process_start_ms`, Unix ms) |
+| `ping` | plugin version, game process id (`pid`), its creation time (`process_start_ms`, Unix ms) and the `session` (`null` outside a game; since the version with [`expect_session`](#pinning-the-session-expect_session)) |
 | `state` | the game's state: `in_game`, the date, speed and pause, the session and the call counts; see [The state](#the-state) |
 | `window` | the game window: client `width` / `height`, `screen_x` / `screen_y`, `focused`, `minimized`, `thread_id` (the game's main thread), `dpi` |
 | `threads` | worker threads in each of the game's two pools, the `threads` option, process and main-thread CPU masks, ideal CPU and priority of the main thread, number of threads |
@@ -304,6 +304,50 @@ game:
   `save load`, else `null`).
 - A load starts `game_calls_total` and `client_calls_total` again (`game_calls_total` is 1 after
   `save load`), and ends a `wait_until` or `run_until` in progress.
+
+### Pinning the session: expect_session
+
+A client that read `session` 3 and then sends a click can find the game replaced in between: the
+player loaded a save, or another client ran `save load`. `expect_session=N` as the **last word** of
+a command line refuses the command, and nothing is sent or done, unless the game is in session `N`.
+
+- **Which commands:** every command that acts on the game (inputs, client calls, game calls) and
+  `wait_until`, `cancel`, `release` and `screenshot`: the ones that are `"expect_session": true` in
+  [commands.json](commands.json), the same set whose MCP tools take `expect_pid`. Another command
+  answers `bad_command` for the word.
+- **Without it** a command behaves as before; the option is never needed.
+- **When it is checked:** when Tongs takes the line, before the command's other checks (`input`,
+  suspension, its arguments), and for an input, client call or game call again once it has the
+  turn, right before it acts, so a `save load` of another client that ended meanwhile is caught too.
+  A load the player starts in the same frame can still come between that check and the action.
+- **The last word only:** `text` and `console` take the rest of the line, so only the last word is
+  read as the option (`text ab expect_session=3` types `ab`).
+- **Pin the process too:** a new game process starts again at session 1 (the main menu's "Exit"
+  restarts the game), so a client pins `pid` (MCP: `expect_pid`) as well.
+- **`ping`** answers the `session` too, so a client can check `pid` and `session` on the connection
+  it then sends the command on. A `ping` without `session` is a Tongs that does not take the option.
+
+The refusal says what to do next:
+
+| Field | What it is |
+| --- | --- |
+| `error` | `session_mismatch` |
+| `expected` | `{"session": N}`, the session the line named |
+| `seen` | `{"session": M}`, the game's session now; `null` outside a game |
+| `detail` | what happened, ending with "nothing was sent" |
+| `hint` | the next step: read `state` (`tongs_state`) and retry with `expect_session=M` if the call still fits the game; outside a game, wait for one first (the [ready wait](#the-ready-wait)) |
+| `command` | the command's name |
+
+```powershell
+.\scripts\tongs.ps1 'ui click DefaultConfirm/AgreeButton expect_session=3'
+# the player loaded a save meanwhile:
+# {"ok":false,"error":"session_mismatch","expected":{"session":3},"seen":{"session":4},"detail":"the game is in session 4, not 3: a save was loaded or a new game started since; nothing was sent","hint":"read state (tongs_state) to see the game now, then retry with expect_session=4 if the call still fits it","command":"ui click"}
+```
+
+Over MCP the tools that take `expect_pid` take `expect_session` too
+(`{"selector": "DefaultConfirm/AgreeButton", "expect_pid": 21384, "expect_session": 3}`): the server
+checks it with `ping` on the command's connection and adds it to the line, so the plugin checks it
+again; see [mcp/README.md](../mcp/README.md).
 
 ### The ready wait
 

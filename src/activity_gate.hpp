@@ -81,6 +81,8 @@ public:
     // While Anvil suspends Tongs (an ironman or multiplayer game it was not allowed in).
     static Refusal Suspension(const Handlers& handlers);
     static Refusal TrippedRefusal(Breaker breaker);
+    // Logs a refusal of the request's activity made before Run (expect_session), as Run logs its own.
+    static void LogRefused(const Request& request, const Refusal& refusal);
 
     bool Tripped(Breaker breaker) const;
     void Trip(Breaker breaker);

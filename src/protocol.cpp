@@ -2746,6 +2746,12 @@ std::string Ping(const Handlers& h) {
     std::string out = std::string("{\"ok\":true,\"command\":\"ping\",\"pong\":true,\"version\":\"") + TONGS_VERSION +
                       "\",\"pid\":" + std::to_string(h.process_id);
     if (h.process_start_ms != 0) out += ",\"process_start_ms\":" + std::to_string(h.process_start_ms);
+    // The session, so a client can check expect_session on the same connection before it sends
+    // a command (null outside a game). Its presence tells that this Tongs takes expect_session.
+    if (h.read_state) {
+        const StateSnapshot s = h.read_state();
+        out += ",\"session\":" + (s.in_game && s.load != 0 ? std::to_string(s.load) : std::string("null"));
+    }
     return out + "}";
 }
 
@@ -3059,9 +3065,39 @@ std::string CommandsJson() {
     for (std::size_t i = 0; i < commands.size(); ++i) {
         const Command& c = commands[i];
         out += "    {\"name\": " + Quote(c.name) + ", \"type\": \"" + CommandTypeName(c.type) + "\", \"main_thread\": " +
-               Bool(c.main_thread) + ", \"usage\": " + Quote(c.usage) + "}" + (i + 1 < commands.size() ? "," : "") + "\n";
+               Bool(c.main_thread) + ", \"usage\": " + Quote(c.usage) + ", \"expect_session\": " +
+               Bool(TakesExpectSession(c)) + "}" + (i + 1 < commands.size() ? "," : "") + "\n";
     }
     return out + "  ]\n}\n";
+}
+
+bool TakesExpectSession(const Command& c) {
+    if (c.type != CommandType::Read) return true;
+    constexpr std::string_view kActing[] = {"wait_until", "cancel", "release", "screenshot"};
+    return std::find(std::begin(kActing), std::end(kActing), c.name) != std::end(kActing);
+}
+
+bool InSession(const StateSnapshot& s, std::uint64_t expected) { return s.in_game && s.load == expected; }
+
+std::string SessionMismatch(std::string_view command, std::uint64_t expected, const StateSnapshot& seen) {
+    const bool known = seen.in_game && seen.load != 0;
+    const std::string want = std::to_string(expected);
+    const std::string now = known ? std::to_string(seen.load) : std::string("null");
+    std::string detail;
+    std::string hint;
+    if (known) {
+        detail = "the game is in session " + now + ", not " + want +
+                 ": a save was loaded or a new game started since; nothing was sent";
+        hint = "read state (tongs_state) to see the game now, then retry with expect_session=" + now +
+               " if the call still fits it";
+    } else {
+        detail = std::string(seen.in_game ? "the game's session is not known yet" : "no game is loaded") +
+                 ", so session " + want + " is not the game; nothing was sent";
+        hint = "wait for a game (the ready wait, tongs_ready), read state (tongs_state), then retry with its session";
+    }
+    return "{\"ok\":false,\"error\":\"session_mismatch\",\"expected\":{\"session\":" + want + "},\"seen\":{\"session\":" +
+           now + "},\"detail\":" + Quote(detail) + ",\"hint\":" + Quote(hint) + ",\"command\":" +
+           Quote(command.substr(0, 64)) + "}";
 }
 
 bool IsSubscribe(std::string_view line) { return SplitCommand(line).first == "subscribe"; }
@@ -3159,11 +3195,47 @@ std::string RegionError(const ScreenshotRegion& region, int width, int height) {
 
 std::string HandleRequest(std::string_view line, const Handlers& handlers, int client) {
     t_client = client;
-    const std::string_view request = Trim(line);
+    std::string_view request = Trim(line);
     if (request.empty()) return Error("empty command");
+    // expect_session=N as the last word: taken off the line before the command parses it.
+    constexpr std::string_view kExpectSession = "expect_session=";
+    std::string_view expect;
+    bool expecting = false;
+    if (const std::size_t space = request.find_last_of(" \t");
+        space != std::string_view::npos && request.substr(space + 1).starts_with(kExpectSession)) {
+        expect = request.substr(space + 1 + kExpectSession.size());
+        expecting = true;
+        request = Trim(request.substr(0, space));
+    }
     const Command* command = CommandOf(request);
     if (command == nullptr) return Error("unknown command: " + std::string(request.substr(0, 64)));
-    return command->handler(Request{handlers, *command, request, SplitCommand(request).second, client});
+    std::uint64_t expect_session = 0;
+    if (expecting) {
+        if (!TakesExpectSession(*command)) {
+            return Refused(command->name, "bad_command",
+                           std::string(command->name) +
+                               " does not take expect_session=; it is for the commands that act on the game "
+                               "(\"expect_session\": true in docs/commands.json)");
+        }
+        int value = 0;
+        if (!ParseInt(expect, value) || value < 1) {
+            return Refused(command->name, "bad_command",
+                           "expect_session= takes the session number from state (1 or more), as the last word");
+        }
+        expect_session = static_cast<std::uint64_t>(value);
+        if (!handlers.read_state) {
+            return Refused(command->name, "unavailable", "state reader unavailable, so expect_session cannot be checked; nothing was sent");
+        }
+        const StateSnapshot seen = handlers.read_state();
+        if (!InSession(seen, expect_session)) {
+            if (command->type != CommandType::Read) {
+                ActivityGate::LogRefused(Request{handlers, *command, request, {}, client, expect_session},
+                                         {"session_mismatch", "the game is in another session"});
+            }
+            return SessionMismatch(command->name, expect_session, seen);
+        }
+    }
+    return command->handler(Request{handlers, *command, request, SplitCommand(request).second, client, expect_session});
 }
 
 ClientScope::ClientScope(std::function<bool()> left) : left_(std::move(left)), previous_(t_client_left) {

@@ -138,6 +138,11 @@ JSON answer unchanged; "ok": false answers come back as errors with an "error" f
   expect_start_ms) of your game to tongs_ready and to every tool that acts on the game: the
   call first checks on its own connection that the game is that process and otherwise
   answers process_mismatch (expected, seen) without sending anything.
+- A load (by the player, another client or tongs_save_load) replaces the game under you. Pass
+  expect_session (the session from tongs_state) to the same tools: the call is refused with
+  session_mismatch (expected, seen, hint) without sending anything when the game is in another
+  session; call tongs_state, then retry with the new session if the call still fits the game.
+  Sessions count again from 1 in a new process, so pin expect_pid with it.
 - A tool refuses an argument it does not have and names its arguments; nothing is sent.
 - World reads (tongs_province, tongs_country, tongs_player, tongs_selection, tongs_units, tongs_cursor)
   answer the game's own values by province ID or tag; they are not counted and never mark a run.
@@ -360,6 +365,9 @@ GUESSES: dict[str, tuple[str, ...]] = {
     "wait_s": ("wait", "timeout"),
     "pid": ("expect_pid",),
     "process_id": ("expect_pid",),
+    "session": ("expect_session",),
+    "expected_session": ("expect_session",),
+    "session_id": ("expect_session",),
     "country": ("tag",),
     "save": ("name",),
     "file": ("name",),
@@ -409,9 +417,11 @@ def validation_problem(tool: str, error: ValidationError, schema: Mapping[str, A
     return f"{tool}: {'; '.join(parts)}; nothing was sent. Its arguments: {argument_list(schema)}."
 
 
-# expect_pid / expect_start_ms, which every tool that acts on the game takes: the server asks
-# the pipe's game for its process (`ping`, on the pipe thread) on the connection the command then
-# goes on, so the check and the command reach one process and nothing is sent to another game.
+# expect_pid / expect_start_ms / expect_session, which every tool that acts on the game takes: the
+# server asks the pipe's game for its process and session (`ping`, on the pipe thread) on the
+# connection the command then goes on, so the check and the command reach one process and nothing
+# is sent to another game. The command line carries expect_session too, and the plugin checks it
+# again right before the command acts, so a load in between is refused as well.
 EXPECT_FIELDS: dict[str, dict[str, Any]] = {
     "expect_pid": {
         "anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}],
@@ -425,16 +435,40 @@ EXPECT_FIELDS: dict[str, dict[str, Any]] = {
         "description": "Refuse with process_mismatch, sending nothing, unless the game process was created at this "
         "Unix ms (process_start_ms from tongs_state).",
     },
+    "expect_session": {
+        "anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}],
+        "default": None,
+        "description": "Refuse with session_mismatch, sending nothing, unless the game is in this session (session "
+        "from tongs_state; it changes at every load). Pin expect_pid with it: a new process counts from 1 again.",
+    },
 }
 EXPECT_NOTE = (
     "\n\nWith expect_pid (and expect_start_ms), the call first checks on the same pipe connection that the game "
-    "is that process, and refuses with process_mismatch (expected, seen) without sending anything when it is not."
+    "is that process, and refuses with process_mismatch (expected, seen) without sending anything when it is not. "
+    "With expect_session it also refuses with session_mismatch (expected, seen, hint) when the game is in another "
+    "session (a save was loaded since), e.g. expect_pid=21384, expect_session=2: call tongs_state, then retry with "
+    "the session it shows if the call still fits the game."
 )
 _expect_value = TypeAdapter(Annotated[int | None, Field(ge=1)])
 
 
+def session_refusal(command: str, expected: int, seen: int | None) -> str:
+    """The session_mismatch answer, as the plugin gives it: the game is not in session `expected`."""
+    if seen is not None:
+        detail = f"the game is in session {seen}, not {expected}: a save was loaded or a new game started since; nothing was sent"
+        hint = f"call tongs_state to see the game now, then retry with expect_session={seen} if the call still fits it"
+    else:
+        detail = f"no game is loaded, so session {expected} is not the game; nothing was sent"
+        hint = "wait for a game with tongs_ready, call tongs_state, then retry with its session"
+    return json.dumps(
+        {"ok": False, "error": "session_mismatch", "expected": {"session": expected}, "seen": {"session": seen},
+         "detail": detail, "hint": hint, "command": command},
+        ensure_ascii=False,
+    )  # fmt: skip
+
+
 def expects_process(kind: CommandType, effect: Effect | None) -> bool:
-    """Whether a tool takes expect_pid / expect_start_ms: every tool that acts on the game (inputs,
+    """Whether a tool takes expect_pid / expect_start_ms / expect_session: every tool that acts on the game (inputs,
     client calls, game calls, tongs_raw) or on its waits (tongs_wait_until, tongs_cancel),
     tongs_release, which hands the game's pointer back, and tongs_screenshot, whose picture is of
     the game that answers."""
@@ -443,20 +477,30 @@ def expects_process(kind: CommandType, effect: Effect | None) -> bool:
 
 @dataclass(frozen=True)
 class Expected:
-    """The game process a call is meant for (expect_pid / expect_start_ms); empty for any game."""
+    """The game process and session a call is meant for (expect_pid / expect_start_ms /
+    expect_session); empty for any game. `pass_on`: the command line gets `expect_session=N` too,
+    so the plugin checks the session again right before it acts (not for tongs_raw's own line)."""
 
     pid: int | None = None
     start_ms: int | None = None
+    session: int | None = None
+    pass_on: bool = True
 
     def __bool__(self) -> bool:
-        return self.pid is not None or self.start_ms is not None
+        return self.pid is not None or self.start_ms is not None or self.session is not None
+
+    def line(self, line: str) -> str:
+        """The command line as sent: with ` expect_session=N` as its last word when the plugin is to
+        check the session too."""
+        return f"{line} expect_session={self.session}" if self.session is not None and self.pass_on else line
 
 
 _expected: contextvars.ContextVar[Expected] = contextvars.ContextVar("tongs_expected", default=Expected())  # noqa: B039 - frozen
 
 
 def mismatch_answer(line: str, expected: Expected, ping: str) -> str | None:
-    """The process_mismatch answer when the `ping` answer names another process than expected."""
+    """The process_mismatch answer when the `ping` answer names another process than expected, or
+    the session_mismatch answer when it names another session."""
     command = line.split(" ", 1)[0][:64]
     try:
         answer = json.loads(ping)
@@ -468,6 +512,11 @@ def mismatch_answer(line: str, expected: Expected, ping: str) -> str | None:
         raise ToolError(
             f"the game did not tell its process_start_ms to check expect_start_ms; `{command}` was not sent"
         )
+    if expected.session is not None and "session" not in answer:
+        raise ToolError(
+            f"the game's Tongs ({answer.get('version', 'unknown version')}) is older than expect_session and does not "
+            f"tell its session in `ping`; `{command}` was not sent. Update Tongs, or call without expect_session."
+        )
     try:
         check_process(line, answer, expected.pid, expected.start_ms)
     except ProcessMismatch as e:
@@ -475,28 +524,34 @@ def mismatch_answer(line: str, expected: Expected, ping: str) -> str | None:
         refusal["detail"] = "the game on the pipe is another process; nothing was sent"
         refusal["command"] = command
         return json.dumps(refusal, ensure_ascii=False)
+    if expected.session is not None and answer["session"] != expected.session:
+        return session_refusal(command, expected.session, answer["session"])
     return None
 
 
 class TongsServer(MCPServer):
     """MCPServer that refuses arguments a tool does not have, instead of dropping them, says what
-    a validation error means in one line, and takes expect_pid / expect_start_ms off the arguments
-    of the tools that have them as `checked` (the call's Expected)."""
+    a validation error means in one line, and takes expect_pid / expect_start_ms / expect_session
+    off the arguments of the tools that have them as `checked` (the call's Expected)."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.checked: set[str] = set()
+        self.raw: set[str] = set()  # tools that send the client's own line: expect_session is not added to it
 
     def schema(self, name: str) -> dict[str, Any] | None:
         tool = self._tool_manager.get_tool(name)  # mcp is pinned exactly (pyproject.toml)
         return None if tool is None else tool.parameters
 
-    def check_process_of(self, name: str) -> None:
-        """Gives the tool expect_pid / expect_start_ms, which the server checks for it."""
+    def check_process_of(self, name: str, raw: bool = False) -> None:
+        """Gives the tool expect_pid / expect_start_ms / expect_session, which the server checks for
+        it; `raw`: the tool sends the client's own line, which the server leaves as it is."""
         schema = self.schema(name)
         assert schema is not None and not EXPECT_FIELDS.keys() & schema.get("properties", {}).keys()
         schema.setdefault("properties", {}).update(EXPECT_FIELDS)
         self.checked.add(name)
+        if raw:
+            self.raw.add(name)
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None) -> Any:
         schema = self.schema(name)
@@ -517,7 +572,9 @@ class TongsServer(MCPServer):
                         f"{name}: {key}: {e.errors()[0]['msg']}; nothing was sent. Its arguments: "
                         f"{argument_list(schema)}."
                     ) from e
-            expected = Expected(values["expect_pid"], values["expect_start_ms"])
+            expected = Expected(
+                values["expect_pid"], values["expect_start_ms"], values["expect_session"], pass_on=name not in self.raw
+            )
         token = _expected.set(expected)
         try:
             return await super().call_tool(name, arguments, context)
@@ -553,8 +610,8 @@ def _build(connect: Callable[[], Connection]) -> tuple[MCPServer, dict[str, Tool
     ) -> Callable[[Any], Any]:
         """Declares a tool: the commands it sends, their type and its own effect. The type gives
         the safety note and, with the effect, the hints; docs/commands.json checks the type.
-        Every tool that acts on the game (expects_process) gets expect_pid / expect_start_ms, unless
-        it has them as its own arguments (tongs_ready)."""
+        Every tool that acts on the game (expects_process) gets expect_pid / expect_start_ms /
+        expect_session, unless it has expect_pid as its own argument (tongs_ready)."""
         names = (commands,) if isinstance(commands, str) else tuple(commands or ())
 
         def register(fn: Any) -> Any:
@@ -570,7 +627,9 @@ def _build(connect: Callable[[], Connection]) -> tuple[MCPServer, dict[str, Tool
 
     def exchange(line: str, expected: Expected = Expected()) -> str:
         """Sends `line` on a connection of its own; with `expected`, only after `ping` on that
-        connection named that process, else answers process_mismatch without sending it."""
+        connection named that process (and session), else answers process_mismatch (or
+        session_mismatch) without sending it. With expect_session the line carries it too, so the
+        plugin checks it again right before the command acts."""
         try:
             conn = connect()
         except FileNotFoundError:
@@ -591,7 +650,7 @@ def _build(connect: Callable[[], Connection]) -> tuple[MCPServer, dict[str, Tool
                 mismatch = mismatch_answer(line, expected, ping)
                 if mismatch is not None:
                     return mismatch
-            return conn.raw(line)
+            return conn.raw(expected.line(line))
         except CallTimeout as e:
             if e.late is not None:
                 return json.dumps(e.late, ensure_ascii=False)
@@ -647,7 +706,8 @@ def _build(connect: Callable[[], Connection]) -> tuple[MCPServer, dict[str, Tool
         """Sends one line on a connection of its own and returns the answer line.
         When the MCP request is cancelled, the line stays with the plugin and its outcome goes into
         the notes of later answers; with `cancel_on_abort` it also sends `cancel`. The call's
-        expect_pid / expect_start_ms (TongsServer) are checked on that connection first."""
+        expect_pid / expect_start_ms / expect_session (TongsServer) are checked on that connection
+        first."""
         entry = Abandoned(line)
         expected = _expected.get()
 
@@ -1325,7 +1385,7 @@ def _build(connect: Callable[[], Connection]) -> tuple[MCPServer, dict[str, Tool
     for fn, description, hints, checked in pending:
         mcp.add_tool(fn, description=description, annotations=hints, structured_output=False)
         if checked:
-            mcp.check_process_of(fn.__name__)
+            mcp.check_process_of(fn.__name__, raw=tools[fn.__name__].effect == "raw")
     return mcp, tools
 
 

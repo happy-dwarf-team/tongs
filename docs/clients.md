@@ -62,7 +62,9 @@ What the module does for you:
   second connection. The error says whether its answer still came (`answered_late`) or not
   (`unknown`). Closing the connection also ends a wait, as `client_left`.
 - **The right game:** with `expect_pid` and `expect_start_ms`, an answer from another game process
-  raises `ProcessMismatch`.
+  raises `ProcessMismatch`. To refuse a command after a load, add `expect_session=N` to its line
+  (`game.call("pause expect_session=3")`); the answer is then `session_mismatch` (see
+  [Pinning the session](commands.md#pinning-the-session-expect_session)).
 
 ## MCP server
 

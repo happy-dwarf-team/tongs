@@ -739,10 +739,21 @@ static void TestProtocol() {
     h.read_state = [&] { return snapshot; };
 
     assert(Contains(HandleRequest("ping\r\n", h), "\"pong\":true"));
-    assert(Contains(HandleRequest("ping", h), "\"pid\":1234}"));
+    assert(Contains(HandleRequest("ping", h), "\"pid\":1234,\"session\":null}"));
     // The process identity: in ping, and in every answer that carries the state.
     h.process_start_ms = 1'792'418'572'041ULL;
-    assert(Contains(HandleRequest("ping", h), "\"pid\":1234,\"process_start_ms\":1792418572041}"));
+    assert(Contains(HandleRequest("ping", h), "\"pid\":1234,\"process_start_ms\":1792418572041,\"session\":null}"));
+    // ping's session, for a client's expect_session check: null outside a game and until observed.
+    snapshot.in_game = true;
+    assert(Contains(HandleRequest("ping", h), "\"session\":null}"));
+    snapshot.load = 2;
+    assert(Contains(HandleRequest("ping", h), "\"process_start_ms\":1792418572041,\"session\":2}"));
+    snapshot = StateSnapshot{};
+    {
+        Handlers bare;
+        bare.process_id = 1;
+        assert(Contains(HandleRequest("ping", bare), "\"pid\":1}"));  // no state reader: no session
+    }
     assert(!Contains(HandleRequest("state", h), "\"pid\""));
     snapshot.pid = 1234;
     snapshot.process_start_ms = 1'792'418'572'041ULL;
@@ -6774,6 +6785,63 @@ static void TestCommandTable() {
     assert(game.events.empty() && game.pressed.empty());
     const ActivityGate::Counts counts = on.gate->counts();
     assert(counts.inputs == 0 && counts.client_calls == 0 && counts.game_calls == 0);
+
+    // expect_session=N, the last word: the commands that take it refuse another session before
+    // anything else, before their own parser; the others refuse the word.
+    game.state.load = 4;
+    std::vector<std::string_view> taking;
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        const Command& c = table[i];
+        const std::string line = std::string(samples[i].second) + " expect_session=3";
+        const std::string out = HandleRequest(line, on);
+        if (!TakesExpectSession(c)) {
+            if (c.name == "subscribe") continue;  // its own connection; HandleRequest answers it anyway
+            assert(Contains(out, "\"error\":\"bad_command\"") && Contains(out, "does not take expect_session="));
+            continue;
+        }
+        taking.push_back(c.name);
+        assert(Contains(out, "{\"ok\":false,\"error\":\"session_mismatch\",\"expected\":{\"session\":3},\"seen\":{\"session\":4}"));
+        assert(Contains(out, "nothing was sent") && Contains(out, "retry with expect_session=4") &&
+               Contains(out, "\"command\":\"" + std::string(c.name) + "\""));
+        // Off and suspended too: the session is checked first.
+        assert(Contains(HandleRequest(line, off), "session_mismatch") && Contains(HandleRequest(line, suspended), "session_mismatch"));
+    }
+    // As the MCP server's expect_pid: every input, client call and game call, and four reads.
+    assert(taking.size() == 23 && std::find(taking.begin(), taking.end(), "wait_until") != taking.end() &&
+           std::find(taking.begin(), taking.end(), "screenshot") != taking.end() &&
+           std::find(taking.begin(), taking.end(), "release") != taking.end() &&
+           std::find(taking.begin(), taking.end(), "cancel") != taking.end());
+    assert(game.events.empty() && game.pressed.empty());
+    assert(on.gate->counts().inputs == 0 && on.gate->counts().game_calls == 0);
+    // A bad value, or the word not last.
+    for (const char* line : {"pause expect_session=0", "pause expect_session=x", "pause expect_session=", "pause expect_session=-1",
+                             "pause expect_session=99999999999"}) {
+        assert(Contains(HandleRequest(line, on), "expect_session= takes the session number"));
+    }
+    assert(Contains(HandleRequest("pause expect_session=4 x", on), "takes no argument"));
+    // Not in a game: seen null, and the hint says to wait for one.
+    game.state.in_game = false;
+    std::string out = HandleRequest("key space expect_session=4", on);
+    assert(Contains(out, "\"seen\":{\"session\":null}") && Contains(out, "no game is loaded") && Contains(out, "tongs_ready"));
+    game.state.in_game = true;
+    // The session expected: the command runs as without the word, which its parser never sees.
+    out = HandleRequest("pause expect_session=4", on);
+    assert(Contains(out, "\"ok\":true") && Contains(out, "\"command\":\"pause\""));
+    assert(Contains(HandleRequest("key space expect_session=4", on), "\"ok\":true") && game.pressed.size() == 1);
+    assert(Contains(HandleRequest("text ab\texpect_session=4", on), "\"ok\":true"));
+    assert(Contains(HandleRequest("cancel expect_session=4", on), "\"command\":\"cancel\""));
+    // A load between the line and the turn (another client's save load): the gate checks again
+    // with the turn held, right before the command acts, and sends nothing.
+    Handlers racing = on;
+    int reads = 0;
+    racing.read_state = [&reads, read = on.read_state] {
+        StateSnapshot s = read();
+        if (++reads > 1) s.load = 5;
+        return s;
+    };
+    const std::size_t pressed = game.pressed.size();
+    out = HandleRequest("key space expect_session=4", racing);
+    assert(Contains(out, "\"expected\":{\"session\":4},\"seen\":{\"session\":5}") && game.pressed.size() == pressed);
 }
 
 // The text of a file without carriage returns (a Windows checkout may have them).

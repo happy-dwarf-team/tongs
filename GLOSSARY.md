@@ -56,7 +56,8 @@ _Avoid_: tainted run, dirty run
 **Session**:
 One loaded game in the running game process, from loading a save or starting
 a game until the next load or leaving to the main menu; every load starts a
-new session, even of the same save.
+new session, even of the same save. A client pins it with `expect_session`,
+which refuses a command (`session_mismatch`) once the session has changed.
 _Avoid_: game (unqualified), campaign, playthrough
 
 **Ready**:
