@@ -6802,7 +6802,7 @@ static void TestCommandTable() {
         taking.push_back(c.name);
         assert(Contains(out, "{\"ok\":false,\"error\":\"session_mismatch\",\"expected\":{\"session\":3},\"seen\":{\"session\":4}"));
         assert(Contains(out, "nothing was sent") && Contains(out, "retry with expect_session=4") &&
-               Contains(out, "\"command\":\"" + std::string(c.name) + "\""));
+               Contains(out, ("\"command\":\"" + std::string(c.name) + "\"").c_str()));
         // Off and suspended too: the session is checked first.
         assert(Contains(HandleRequest(line, off), "session_mismatch") && Contains(HandleRequest(line, suspended), "session_mismatch"));
     }
