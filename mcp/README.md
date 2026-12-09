@@ -147,7 +147,7 @@ npx @modelcontextprotocol/inspector uv run --frozen --directory C:\path\to\tongs
 | `tongs_journal` | `journal` | the command journal's file and line count; read only |
 | `tongs_ready` | `state`, `frames`, `ui find DefaultConfirm/…` while it waits for a game, then `speed N` with `speed` | waits until the game is ready after a start or a load, without a fixed sleep; `blocked` when the game's confirm window holds the load; input only with `speed` |
 | `tongs_frames` | `frames [timeout=S]` | read on the main thread |
-| `tongs_screenshot` | `screenshot [NAME] [region=X,Y,W,H]` | answers with `path`; `region` {x, y, w, h} cuts that part at native resolution, never scaled; `image=true` attaches the PNG when small enough |
+| `tongs_screenshot` | `screenshot [NAME] [region=X,Y,W,H] [scale=P\|max_width=W]` | answers with `path`; `region` {x, y, w, h} cuts that part at native resolution; `scale` (percent) or `max_width` (pixels) shrinks what is written; `image=true` attaches the PNG when small enough |
 | `tongs_wait_until` | `wait_until DATE [timeout=S] [max_pause=S]` | long; progress (below) |
 | `tongs_run_until` | `run_until DATE [speed=N] [timeout=S] [max_pause=S] [events=first\|stop]` | input; long; progress |
 | `tongs_cancel` | `cancel` | ends every wait in progress |
@@ -270,13 +270,22 @@ also attached as image content when it is at most `TONGS_MCP_MAX_IMAGE_BYTES`
 bytes (default 3 000 000; set the variable in the server's environment);
 otherwise a second text block says why it was left out. A 3440×1440 window
 gives about 8 MB, so on large screens read the file at `path` instead, or
-take only the part you need: `region` {x, y, w, h} in client pixels (the
-rects of `tongs_ui_find` and `tongs_window` use the same) writes just that
-part, cut at the window's native resolution and never scaled, and the answer
-adds `region` and `window` (the client area's size). A region outside the
-client area is refused and nothing is written. Like the tools that act on the
-game, it takes `expect_pid` / `expect_start_ms`, so the picture is of your
-game.
+make the picture smaller in one of two ways:
+
+- `region` {x, y, w, h} in client pixels (the rects of `tongs_ui_find` and
+  `tongs_window` use the same) writes just that part, cut at the window's
+  native resolution, and the answer adds `region` and `window` (the client
+  area's size). A region outside the client area is refused and nothing is
+  written.
+- `scale` (percent, 1–100) or `max_width` (pixels), one of them, shrinks what
+  is written: the whole window, or the region after the cut. The answer's
+  `width` and `height` are then the PNG's, with `scaled_from` (the size
+  before). `scale=50` puts a whole 3440×1440 window under the limit; small
+  interface text blurs below about 50 percent, so read text with
+  `tongs_ui_find` or cut a `region` at full size.
+
+Like the tools that act on the game, it takes `expect_pid` /
+`expect_start_ms`, so the picture is of your game.
 
 ## Development
 

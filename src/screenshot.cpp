@@ -2,6 +2,7 @@
 
 #include "game_present.hpp"
 #include "game_window.hpp"
+#include "image_scale.hpp"
 
 #include <windows.h>
 #include <wincodec.h>
@@ -176,7 +177,8 @@ Pixels Crop(const Pixels& px, const ScreenshotRegion& region) {
 }  // namespace
 
 ScreenshotResult TakeScreenshot(const std::filesystem::path& folder, std::string_view name,
-                                const ScreenshotRegion& region, std::string_view present_off) {
+                                const ScreenshotRegion& region, const ScreenshotScale& scale,
+                                std::string_view present_off) {
     ScreenshotResult r;
     const WindowSnapshot w = ReadGameWindow();
     if (!w.found) {
@@ -226,6 +228,15 @@ ScreenshotResult TakeScreenshot(const std::filesystem::path& folder, std::string
         px = Crop(px, region);
     }
     r.blank = AllBlack(px);
+    r.native_width = px.width;
+    r.native_height = px.height;
+    int width = px.width, height = px.height;
+    ScaledSize(scale, px.width, px.height, width, height);
+    if (width != px.width || height != px.height) {
+        px.bgra = ShrinkPixels(px.bgra, px.width, px.height, width, height);
+        px.width = width;
+        px.height = height;
+    }
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
     const std::string base = name.empty() ? DefaultName() : std::string(name);

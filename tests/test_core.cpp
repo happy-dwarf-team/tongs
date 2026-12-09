@@ -2,6 +2,7 @@
 #include "config.hpp"
 #include "console.hpp"
 #include "game_date.hpp"
+#include "image_scale.hpp"
 #include "journal.hpp"
 #include "load_watch.hpp"
 #include "navigation.hpp"
@@ -19,6 +20,7 @@
 #include "world_reads.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <limits>
@@ -1478,6 +1480,139 @@ static void TestWindowAndMouse() {
     assert(Contains(HandleRequest("window", h), "\"found\":false"));
 }
 
+// Plays the game's main thread and counts its outer frames, for the settle after input.
+class CountingMainThread {
+public:
+    explicit CountingMainThread(Dispatcher& d) : thread_([this, &d] {
+        while (!stop_) {
+            if (!held_) d.RunBatch(++frames_);
+            SleepMs(2);
+        }
+    }) {}
+    void Hold(bool held) { held_ = held; }
+    std::uint64_t Frames() const { return frames_; }
+    ~CountingMainThread() {
+        stop_ = true;
+        thread_.join();
+    }
+
+private:
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> held_{false};
+    std::atomic<std::uint64_t> frames_{0};
+    std::thread thread_;
+};
+
+// After input a command waits for outer frames instead of a fixed time (settle_frames, the
+// frame_settle setting), with the fixed time as the upper bound.
+static void TestFrameSettle() {
+    FakeGame game = LoadedGame();
+    game.window.found = true;
+    game.window.width = 1920;
+    game.window.height = 1080;
+    Handlers h = game.Make();
+    Dispatcher d(SteadyMs);
+    CountingMainThread main(d);
+    h.dispatcher = &d;
+    // Real time, as in the plugin: the frames come every 2 ms.
+    h.now_ms = SteadyMs;
+    std::vector<int> sleeps;
+    h.sleep_ms = [&sleeps](int ms) {
+        sleeps.push_back(ms);
+        SleepMs(ms);
+    };
+    std::uint64_t sent_at = 0;   // the frame count when the last events went into the queue
+    std::uint64_t read_at = 0;   // ... and when the state was read after them
+    const auto send = h.send_input;
+    h.send_input = [&, send](const std::vector<InputEvent>& batch) {
+        const std::string error = send(batch);
+        sent_at = main.Frames();
+        return error;
+    };
+    h.read_state = [&] {
+        read_at = main.Frames();
+        return game.state;
+    };
+
+    // Off (settle_frames 0, frame_settle = false): the fixed 0.1 s, and no settled_frames in the answer.
+    std::string out = HandleRequest("key a", h);
+    assert(Contains(out, "\"ok\":true") && !Contains(out, "settled_frames"));
+    assert(sleeps == std::vector<int>({100}));
+
+    // On: no sleep at all; the state is read once two frames that began after the input have run.
+    h.settle_frames = kSettleFrames;
+    sleeps.clear();
+    std::uint64_t t0 = SteadyMs();
+    out = HandleRequest("key a", h);
+    std::uint64_t took = SteadyMs() - t0;
+    assert(Contains(out, "\"ok\":true,\"command\":\"key\",\"presses\":1,\"waited_ms\":") &&
+           Contains(out, ",\"settled_frames\":2,\"in_game\":true"));
+    assert(sleeps.empty() && read_at >= sent_at + 2);
+    assert(took < 100);  // 3 frames of 2 ms; the fixed wait alone is 100
+    sleeps.clear();
+    out = HandleRequest("text abc", h);
+    assert(Contains(out, "\"settled_frames\":2,\"characters\":3") && sleeps.empty() && read_at >= sent_at + 2);
+    out = HandleRequest("move 10 20", h);
+    assert(Contains(out, "\"settled_frames\":2,\"x\":10") && sleeps.empty() && read_at >= sent_at + 2);
+    // click: the move, the wait before the press and the press each settle by frames.
+    game.events.clear();
+    std::vector<std::uint64_t> sent_frames;
+    const auto counted = h.send_input;
+    h.send_input = [&, counted](const std::vector<InputEvent>& batch) {
+        const std::string error = counted(batch);
+        sent_frames.push_back(sent_at);
+        return error;
+    };
+    out = HandleRequest("click 30 40 mods=shift", h);
+    assert(Contains(out, "\"ok\":true") && Contains(out, "\"settled_frames\":2") && Contains(out, "\"mods\":\"shift\""));
+    assert(sleeps.empty() && game.events.size() == 5 && sent_frames.size() == 4);
+    // The move, Shift down, the press and release, Shift up: each at least two frames after the one before
+    // (the press four frames after the move: its own settle, then the wait before a press).
+    assert(sent_frames[1] >= sent_frames[0] + 4 && sent_frames[2] >= sent_frames[1] + 2 &&
+           sent_frames[3] >= sent_frames[2] + 2);
+    sent_frames.clear();
+    out = HandleRequest("scroll 2 30 40", h);
+    assert(Contains(out, "\"settled_frames\":2,\"steps\":2") && sleeps.empty());
+    assert(sent_frames.size() == 2 && sent_frames[1] >= sent_frames[0] + 4);
+    h.send_input = counted;
+
+    // No frame within the bound (a long tick, a save loading): the answer comes after the same
+    // 0.1 s as the fixed wait, with settled_frames 0.
+    main.Hold(true);
+    SleepMs(10);  // a frame under way ends
+    t0 = SteadyMs();
+    out = HandleRequest("key a", h);
+    took = SteadyMs() - t0;
+    assert(Contains(out, "\"ok\":true") && Contains(out, "\"settled_frames\":0"));
+    assert(took >= 95 && took < 2000 && sleeps.empty());
+    // A `cancel` withdraws the settle's job: the rest of the bound is waited out, not skipped.
+    std::thread canceller;
+    const auto plain = h.send_input;
+    h.send_input = [&, plain](const std::vector<InputEvent>& batch) {
+        const std::string error = plain(batch);
+        canceller = std::thread([&d] {
+            SleepMs(20);
+            d.CancelQueued();
+        });
+        return error;
+    };
+    t0 = SteadyMs();
+    out = HandleRequest("key a", h);
+    took = SteadyMs() - t0;
+    canceller.join();
+    assert(Contains(out, "\"ok\":true") && Contains(out, "\"settled_frames\":0"));
+    assert(took >= 95 && sleeps.size() == 1 && sleeps[0] > 0 && sleeps[0] <= 100);
+    h.send_input = plain;
+    main.Hold(false);
+
+    // Without the main thread (no anvil-game frames) the setting changes nothing: the fixed wait.
+    Handlers no_frames = h;
+    no_frames.dispatcher = nullptr;
+    sleeps.clear();
+    out = HandleRequest("key a", no_frames);
+    assert(Contains(out, "\"ok\":true") && !Contains(out, "settled_frames") && sleeps == std::vector<int>({100}));
+}
+
 static void TestThreads() {
     Handlers h;
     ThreadsSnapshot t;
@@ -1517,9 +1652,11 @@ static void TestScreenshot() {
     shot.bytes = 12345;
     shot.method = "print_window";
     ScreenshotRegion asked_region;
-    h.take_screenshot = [&](std::string_view name, const ScreenshotRegion& region) {
+    ScreenshotScale asked_scale;
+    h.take_screenshot = [&](std::string_view name, const ScreenshotRegion& region, const ScreenshotScale& scale) {
         asked = std::string(name);
         asked_region = region;
+        asked_scale = scale;
         return shot;
     };
     std::string out = HandleRequest("screenshot menu", h);
@@ -1533,8 +1670,8 @@ static void TestScreenshot() {
     shot.blank = false;
     shot.present_error.clear();
     HandleRequest("screenshot", h);
-    assert(asked.empty() && asked_region.whole());
-    assert(!Contains(out, "\"region\""));
+    assert(asked.empty() && asked_region.whole() && asked_scale.none());
+    assert(!Contains(out, "\"region\"") && !Contains(out, "scaled_from"));
     for (const char* bad : {"screenshot ../x", "screenshot a b", "screenshot a.png",
                             "screenshot 0123456789012345678901234567890123456789012345678"}) {
         assert(Contains(HandleRequest(bad, h), "optional name"));
@@ -1558,6 +1695,64 @@ static void TestScreenshot() {
                             "screenshot region=", "screenshot region=0,0,5,5 region=0,0,5,5", "screenshot region=0,0,5,5,"}) {
         assert(Contains(HandleRequest(bad, h), "optional region=X,Y,W,H"));
     }
+    // scale=P or max_width=W, with or without a name and a region, in any order: shrunk by the
+    // handler, answered with the size the picture was cut at.
+    shot.width = 1720;
+    shot.height = 720;
+    shot.native_width = 3440;
+    shot.native_height = 1440;
+    out = HandleRequest("screenshot half scale=50", h);
+    assert(asked == "half" && asked_region.whole() && asked_scale.percent == 50 && asked_scale.max_width == 0);
+    assert(Contains(out, "\"width\":1720,\"height\":720,\"scaled_from\":{\"width\":3440,\"height\":1440},\"bytes\":"));
+    HandleRequest("screenshot max_width=1720", h);
+    assert(asked.empty() && asked_scale.percent == 100 && asked_scale.max_width == 1720);
+    shot.width = 150;
+    shot.height = 100;
+    shot.native_width = 300;
+    shot.native_height = 200;
+    shot.window_width = 2560;
+    shot.window_height = 1440;
+    out = HandleRequest("screenshot scale=50 region=10,20,300,200 top", h);
+    assert(asked == "top" && asked_region.w == 300 && asked_scale.percent == 50);
+    assert(Contains(out, "\"width\":150,\"height\":100,\"region\":{\"x\":10,\"y\":20,\"w\":300,\"h\":200},"
+                         "\"window\":{\"width\":2560,\"height\":1440},\"scaled_from\":{\"width\":300,\"height\":200},\"bytes\":"));
+    // A scale that shrinks nothing (scale=100, a max_width the picture is within): no scaled_from.
+    shot.width = shot.native_width = 300;
+    shot.height = shot.native_height = 200;
+    out = HandleRequest("screenshot scale=100 region=10,20,300,200", h);
+    assert(asked_scale.none() && Contains(out, "\"ok\":true") && !Contains(out, "scaled_from"));
+    assert(!Contains(HandleRequest("screenshot max_width=4000 region=10,20,300,200", h), "scaled_from"));
+    for (const char* bad : {"screenshot scale=0", "screenshot scale=101", "screenshot scale=-50", "screenshot scale=half",
+                            "screenshot scale=", "screenshot scale=50%", "screenshot scale=0.5", "screenshot max_width=0",
+                            "screenshot max_width=65536", "screenshot max_width=wide", "screenshot scale=50 scale=25",
+                            "screenshot scale=50 max_width=800", "screenshot max_width=800 max_width=900"}) {
+        assert(Contains(HandleRequest(bad, h), "scale=P (percent, 1-100) or max_width=W"));
+    }
+    {
+        int w = 0, ht = 0;
+        ScaledSize({}, 3440, 1440, w, ht);
+        assert(w == 3440 && ht == 1440);
+        ScaledSize({50, 0}, 3440, 1440, w, ht);
+        assert(w == 1720 && ht == 720);
+        ScaledSize({25, 0}, 2560, 1440, w, ht);
+        assert(w == 640 && ht == 360);
+        ScaledSize({50, 0}, 301, 201, w, ht);  // rounded to the nearest pixel
+        assert(w == 151 && ht == 101);
+        ScaledSize({1, 0}, 30, 20, w, ht);  // never below one pixel a side
+        assert(w == 1 && ht == 1);
+        ScaledSize({100, 1720}, 3440, 1440, w, ht);
+        assert(w == 1720 && ht == 720);
+        ScaledSize({100, 1000}, 3440, 1440, w, ht);  // the height by the same ratio
+        assert(w == 1000 && ht == 419);
+        ScaledSize({100, 3440}, 3440, 1440, w, ht);  // already within it: as captured
+        assert(w == 3440 && ht == 1440);
+        ScaledSize({100, 5000}, 3440, 1440, w, ht);  // never larger than the picture
+        assert(w == 3440 && ht == 1440);
+        ScaledSize({100, 1}, 3440, 1, w, ht);
+        assert(w == 1 && ht == 1);
+        ScaledSize({100, 65535}, 65535, 65535, w, ht);
+        assert(w == 65535 && ht == 65535);
+    }
     assert(RegionError({0, 0, 2560, 1440}, 2560, 1440).empty());
     assert(RegionError({2559, 1439, 1, 1}, 2560, 1440).empty());
     assert(Contains(RegionError({2000, 0, 561, 10}, 2560, 1440), "does not lie inside the 2560x1440 client area"));
@@ -1568,6 +1763,59 @@ static void TestScreenshot() {
     shot.error = "the game window is minimized";
     assert(Contains(HandleRequest("screenshot", h), "minimized"));
     assert(Contains(HandleRequest("screenshot", Handlers{}), "unavailable"));
+}
+
+// screenshot scale= / max_width=: a new pixel is the average of the part of the picture it covers.
+static void TestImageScale() {
+    const auto pixel = [](const std::vector<std::uint8_t>& px, int width, int x, int y) {
+        const std::size_t at = (static_cast<std::size_t>(y) * width + x) * 4;
+        return std::array<int, 4>{px[at], px[at + 1], px[at + 2], px[at + 3]};
+    };
+    // 4 x 2, one value per pixel in every channel but the last (255, as a capture's alpha).
+    std::vector<std::uint8_t> px;
+    for (const int v : {0, 100, 20, 40, 200, 100, 60, 80}) px.insert(px.end(), {std::uint8_t(v), std::uint8_t(v), std::uint8_t(v), 255});
+    // Half size: each new pixel is the mean of a 2 x 2 block.
+    std::vector<std::uint8_t> half = ShrinkPixels(px, 4, 2, 2, 1);
+    assert(half.size() == 8);
+    assert(pixel(half, 2, 0, 0) == (std::array<int, 4>{100, 100, 100, 255}));
+    assert(pixel(half, 2, 1, 0) == (std::array<int, 4>{50, 50, 50, 255}));
+    // Only the width, by 4: the mean of each row.
+    std::vector<std::uint8_t> narrow = ShrinkPixels(px, 4, 2, 1, 2);
+    assert(narrow.size() == 8 && pixel(narrow, 1, 0, 0)[0] == 40 && pixel(narrow, 1, 0, 1)[0] == 110);
+    // 3 -> 2: the middle pixel is shared, half to each side: (0 + 90 / 2) / 1.5 and (90 / 2 + 30) / 1.5.
+    std::vector<std::uint8_t> three;
+    for (const int v : {0, 90, 30}) three.insert(three.end(), {std::uint8_t(v), 0, std::uint8_t(255 - v), 255});
+    std::vector<std::uint8_t> two = ShrinkPixels(three, 3, 1, 2, 1);
+    assert(two.size() == 8);
+    assert(pixel(two, 2, 0, 0) == (std::array<int, 4>{30, 0, 225, 255}));
+    assert(pixel(two, 2, 1, 0) == (std::array<int, 4>{50, 0, 205, 255}));
+    // The channels are averaged apart: a red and a blue pixel give half of each.
+    std::vector<std::uint8_t> two_colours = {0, 0, 255, 255, 255, 0, 0, 255};
+    assert(pixel(ShrinkPixels(two_colours, 2, 1, 1, 1), 1, 0, 0) == (std::array<int, 4>{128, 0, 128, 255}));
+    // One colour stays that colour at any size, also where the ratio is not whole.
+    std::vector<std::uint8_t> flat(static_cast<std::size_t>(344) * 144 * 4);
+    for (std::size_t i = 0; i < flat.size(); i += 4) {
+        flat[i] = 13;
+        flat[i + 1] = 200;
+        flat[i + 2] = 255;
+        flat[i + 3] = 255;
+    }
+    for (const auto& [w, ht] : {std::pair{172, 72}, std::pair{100, 42}, std::pair{343, 143}, std::pair{1, 1}, std::pair{7, 144}}) {
+        const std::vector<std::uint8_t> out = ShrinkPixels(flat, 344, 144, w, ht);
+        assert(out.size() == static_cast<std::size_t>(w) * ht * 4);
+        for (std::size_t i = 0; i < out.size(); i += 4) {
+            assert(out[i] == 13 && out[i + 1] == 200 && out[i + 2] == 255 && out[i + 3] == 255);
+        }
+    }
+    // A one-pixel line on black is spread over the new pixel that covers it, not dropped.
+    std::vector<std::uint8_t> line(static_cast<std::size_t>(8) * 4, 0);
+    line[5 * 4] = 255;
+    const std::vector<std::uint8_t> thin = ShrinkPixels(line, 8, 1, 4, 1);
+    assert(thin[0] == 0 && thin[4] == 0 && thin[2 * 4] == 128 && thin[3 * 4] == 0);
+    // The same size is a copy; a larger size, an empty size or too few pixels give nothing.
+    assert(ShrinkPixels(px, 4, 2, 4, 2) == px);
+    assert(ShrinkPixels(px, 4, 2, 5, 2).empty() && ShrinkPixels(px, 4, 2, 4, 3).empty());
+    assert(ShrinkPixels(px, 4, 2, 0, 1).empty() && ShrinkPixels(px, 4, 3, 2, 1).empty());
 }
 
 static int AddWidget(UiTree& t, const char* name, UiType type, bool shown, UiRect rect, int parent = -1) {
@@ -1970,6 +2218,23 @@ static void TestUiClickCommand() {
            Contains(out, "\"hovered\":\"speed_controls/button_speedup\"") && Contains(out, "\"in_game\":true"));
     assert(screen.game.events.size() == 3 && screen.game.events[1].type == InputEvent::Type::MouseDown &&
            screen.game.events[1].x == 3350 && screen.game.events[2].type == InputEvent::Type::MouseUp);
+    // With settle_frames (the frame_settle setting) the click waits for frames, not for time: the
+    // answer says how many, and the fake clock, which only a sleep moves, stands still.
+    {
+        Handlers framed = h;
+        framed.settle_frames = kSettleFrames;
+        const std::uint64_t clock = screen.game.clock;
+        screen.game.events.clear();
+        out = HandleRequest("ui click speed_controls/button_speedup", framed);
+        assert(Contains(out, "\"ok\":true") && Contains(out, "\"clicked\":\"speed_controls/button_speedup\"") &&
+               Contains(out, ",\"settled_frames\":2,\"in_game\":true"));
+        assert(screen.game.events.size() == 3 && screen.game.clock == clock);
+        screen.game.events.clear();
+        out = HandleRequest("ui click speed_controls/button_speedup mods=ctrl", framed);
+        assert(Contains(out, "\"ok\":true") && Contains(out, "\"mods\":\"ctrl\"") && Contains(out, "\"settled_frames\":2"));
+        assert(screen.game.events.size() == 5 && screen.game.clock == clock);
+        assert(!Contains(HandleRequest("ui click speed_controls/button_speedup", h), "settled_frames"));
+    }
     // No hovered widget at first (seen live after a click on a scroll bar button): the move is sent again.
     screen.game.events.clear();
     int misses = 1;
@@ -6957,6 +7222,8 @@ int main(int argc, char** argv) {
     TestOosView();
     TestModeView();
     TestScreenshot();
+    TestImageScale();
+    TestFrameSettle();
     TestThreads();
     TestTextEvents();
     TestWindowAndMouse();

@@ -1,0 +1,25 @@
+# Live check of the settle after input (docs/commands.md, "The settle after input") and of scaled screenshots:
+# in a loaded game, every key, text and mouse command is followed by the read that proves the game took it.
+# Play it after a change to how input commands wait, with the lab's check runner, hidden, on a shared slot:
+#   python -X utf8 -I scripts/check_set.py run <tongs>/tests/checks/input-settle.toml --prefix <name> \
+#       --only frames --tongs <tongs>/build --tongs-tree <tongs>
+# The `fixed` check needs frame_settle off for that start; the runner hands its environment to the game:
+#   ANVIL_TONGS_FRAME_SETTLE=false python ... --only fixed ...
+name = "input-settle"
+
+[defaults]
+playset = "vanilla"
+save = "mp_Russia1719_03_17.eu4"
+minutes = 6
+
+[[check]]
+name = "frames"               # the default: the settle by frames
+driver = "input_settle.py"
+args = ["frames"]
+forbid_log = ['frame_settle = false']
+
+[[check]]
+name = "fixed"                # frame_settle = false: the fixed 0.1 s, as Tongs 0.38 and older
+driver = "input_settle.py"
+args = ["fixed"]
+expect_log = ['frame_settle = false']

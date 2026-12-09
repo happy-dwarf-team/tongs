@@ -19,6 +19,7 @@ Config FromAnvil() {
     config.enabled = cfg::enabled.get();
     config.input = cfg::input.get();
     config.journal = cfg::journal.get();
+    config.frame_settle = cfg::frame_settle.get();
     config.bridge = cfg::bridge.get();
     config.bridge_folder = cfg::bridge_folder.get();
     config.instance = cfg::instance.get();
@@ -45,6 +46,7 @@ Config Merge(const Config& legacy, const Config& current) {
     out.game_calls.enabled = false;
     if (Overridden(cfg::console_allow)) out.game_calls.allow = current.game_calls.allow;
     out.journal = current.journal;  // config.toml had no journal
+    out.frame_settle = current.frame_settle;  // nor a settle by frames
     out.bridge = current.bridge;    // nor a socket
     out.bridge_folder = current.bridge_folder;
     out.instance = current.instance;  // nor an instance

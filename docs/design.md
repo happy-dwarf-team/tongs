@@ -596,9 +596,9 @@ a virtual pointer in client coordinates; while it is set, the hook writes it
 to the result instead of calling the game's code. It is dropped by `release`
 or as soon as the real cursor is somewhere else than when the pointer was
 set, so a player's mouse takes over again. `click` sets the pointer, sends
-the motion event, waits 50 ms for the interface to update its hover state,
-then sends button down and up. `scroll X Y` waits the same way before it
-turns the wheel.
+the motion event, waits for the interface to update its hover state (frames,
+at most 50 ms: "The settle after input"), then sends button down and up.
+`scroll X Y` waits the same way before it turns the wheel.
 
 The wheel (statically, [#51](https://github.com/happy-dwarf-team/tongs/issues/51)):
 the event loop counts it on the game's mouse object (the input system at
@@ -636,6 +636,14 @@ WIC, into `anvil/data/tongs/screenshots/`, the newest 100 kept. Under Wine
 is no Present hook. `method` names the capture that gave the picture:
 `present`, `print_window` or `screen`; `present_error`, only under Wine, says
 why the frame at Present gave none.
+
+`region=` cuts the captured client area before the PNG is written. `scale=P` and
+`max_width=W` then shrink it (`ScaledSize`, `ShrinkPixels` in `image_scale.cpp`): a box
+filter in two passes, in which each new pixel is the average of the part of the picture
+it covers and a pixel on the edge of that part counts by the share inside. The code is
+Tongs' own rather than WIC's scaler, so that the pixels do not depend on the system's
+codecs (Windows or Wine) and ctest covers them. The capture
+and its fallbacks are unchanged, and `blank` is judged before the picture is shrunk.
 
 ### The frame at Present (2026-11-15)
 
@@ -1979,7 +1987,8 @@ How it runs (`src/protocol.cpp`, `ClickWidget`; decisions in
    move again found the target.
 5. Button down and up are queued; the answer has `hovered` (the path of the
    hovered widget), `through` (the widgets above the target the click passes,
-   when there are any) and the state read 0.1 s later.
+   when there are any) and the state read after the settle ("The settle after
+   input").
 
 Static findings checked for this: the hover callback `0x15528D0` writes
 `mgr+0x130 = this`, and `0x14DEFD0` calls it for the picked owners from the
@@ -2951,8 +2960,8 @@ game call; the work queue has none of that.
 
 ### Settings
 
-`plugin/settings.toml` declares `enabled`, `input`, `journal`, `bridge`,
-`bridge_folder` and, under the `game_calls` module, `console_allow` (a
+`plugin/settings.toml` declares `enabled`, `input`, `journal`, `frame_settle`,
+`bridge`, `bridge_folder` and, under the `game_calls` module, `console_allow` (a
 string: names separated by commas or spaces, since settings have no lists),
 all `restart = true`: Tongs reads them once while loading. None changes the
 result of a game by itself (`affects_gameplay = false`, Anvil ADR 0013), so
@@ -4021,8 +4030,8 @@ The game's map and its widgets ask the keyboard's Shift, Ctrl and
 Alt queries (above) while they handle a click, not the SDL event's state (an
 `SDL_MouseButtonEvent` has no modifier field). So `mods=` of `click` and
 `ui click` queues the modifier keys' `SDL_KEYDOWN` (Ctrl, Alt, Shift, each
-event's `mod` the keys down after it, as for a chord), waits 50 ms (a few
-frames), queues the press and release, waits the usual settle time with the
+event's `mod` the keys down after it, as for a chord), waits a few frames (at
+most 50 ms), queues the press and release, waits the usual settle time with the
 keys still held, then queues the `SDL_KEYUP` in reverse. Holding them across
 frames keeps the keys down even when the game handles the click later in the
 frame than its event loop. `ui click` holds them only after its hover check,

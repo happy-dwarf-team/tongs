@@ -68,7 +68,8 @@ claude mcp add --transport stdio tongs -- uv run --frozen --directory C:\path\to
 
 ## Settings
 
-All off but the command journal. Your values go into `anvil/data/tongs/settings.toml`:
+All off but the command journal and `frame_settle`, which only decides how long an input command
+waits before it answers. Your values go into `anvil/data/tongs/settings.toml`:
 
 ```toml
 enabled = true      # open the pipe

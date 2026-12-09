@@ -16,6 +16,7 @@ struct Config {
     bool enabled = false;
     bool input = false;
     bool journal = true;
+    bool frame_settle = true;   // input commands settle by frames (kSettleFrames); false: the fixed waits
     bool bridge = false;        // also serve the pipe's commands on a loopback socket, under Wine only
     std::string bridge_folder;  // where its bridge.json goes; empty: ~/.local/state/tongs[/<instance>]
     std::string instance;       // empty: the pipe `tongs`; otherwise `tongs-<instance>` (PipeName)

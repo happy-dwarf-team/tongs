@@ -4,7 +4,7 @@
     {"name": "state", "type": "read", "main_thread": false, "usage": "state", "expect_session": false},
     {"name": "window", "type": "read", "main_thread": false, "usage": "window", "expect_session": false},
     {"name": "threads", "type": "read", "main_thread": false, "usage": "threads", "expect_session": false},
-    {"name": "screenshot", "type": "read", "main_thread": false, "usage": "screenshot [NAME] [region=X,Y,W,H]", "expect_session": true},
+    {"name": "screenshot", "type": "read", "main_thread": false, "usage": "screenshot [NAME] [region=X,Y,W,H] [scale=P|max_width=W]", "expect_session": true},
     {"name": "frames", "type": "read", "main_thread": true, "usage": "frames [timeout=S]", "expect_session": false},
     {"name": "ui find", "type": "read", "main_thread": true, "usage": "ui find SEL [all] [stale] [limit=N]", "expect_session": false},
     {"name": "ui tree", "type": "read", "main_thread": true, "usage": "ui tree [SEL] [depth=N] [limit=N] [all]", "expect_session": false},

@@ -912,15 +912,30 @@ def _build(connect: Callable[[], Connection]) -> tuple[MCPServer, dict[str, Tool
             Region | None,
             Field(description="Only this part of the client area, in client pixels, cut at native resolution."),
         ] = None,
+        scale: Annotated[
+            int | None,
+            Field(ge=1, le=100, description="Write the picture at this percent of its size (50: half of each side)."),
+        ] = None,
+        max_width: Annotated[
+            int | None,
+            Field(ge=1, le=65535, description="Write the picture at most this many pixels wide, the height by the same ratio."),
+        ] = None,
     ) -> CallToolResult:
         """Writes a PNG of the game window (works while it is covered) to the plugin's data folder and
         answers with its `path`, size and capture method. `region` {x, y, w, h} (client pixels, as
         tongs_window, tongs_ui_find rects and clicks use) cuts that part out at the window's native
-        resolution, never scaled; the answer then has `region` and `window` (the client area's size),
-        and a region outside the client area is refused with nothing written. With image=true the
-        picture is attached when small enough; otherwise read the file at `path`."""
+        resolution; the answer then has `region` and `window` (the client area's size), and a region
+        outside the client area is refused with nothing written. `scale` (percent) or `max_width`
+        (pixels), one of them, shrinks what is written, after the cut: a whole 3440x1440 window is
+        about 8 MB as it is and fits image=true at scale=50. The answer's width and height are then
+        the PNG's, with `scaled_from` (the size it was cut at): a pixel of the PNG is client pixel
+        region.x + x * scaled_from.width / width. Small interface text blurs below about 50 percent;
+        read text with tongs_ui_find, or cut a `region` at full size. With image=true the picture
+        is attached when small enough; otherwise read the file at `path`."""
+        if scale is not None and max_width is not None:
+            raise ToolError("give scale or max_width, not both")
         cut = None if region is None else f"{region.x},{region.y},{region.w},{region.h}"
-        text = await send(_line("screenshot", name, region=cut))
+        text = await send(_line("screenshot", name, region=cut, scale=scale, max_width=max_width))
         result = _answer(text)
         answer = result.structured_content or {}
         if image and not result.is_error:

@@ -102,13 +102,23 @@ struct ScreenshotRegion {
     bool whole() const { return w == 0; }
 };
 
+// How `screenshot` shrinks the picture before it writes it (scale= or max_width=): one of
+// the two, and never larger than what was captured.
+struct ScreenshotScale {
+    int percent = 100;  // scale=P: both sides times P / 100
+    int max_width = 0;  // max_width=W: at most W pixels wide, the height by the same ratio; 0: none
+    bool none() const { return percent == 100 && max_width == 0; }
+};
+
 // A PNG of the game window (screenshot.cpp).
 struct ScreenshotResult {
     bool ok = false;
     std::string error;
     std::string path;      // UTF-8, absolute
-    int width = 0;         // of the PNG: the region's, or the client area's
+    int width = 0;         // of the PNG: the region's or the client area's, shrunk when a scale asked for it
     int height = 0;
+    int native_width = 0;  // of the same picture before it was shrunk; equal to width and height when it was not
+    int native_height = 0;
     int window_width = 0;  // of the client area the picture was cut from
     int window_height = 0;
     std::uint64_t bytes = 0;
@@ -156,9 +166,11 @@ struct Handlers {
     std::function<WindowSnapshot()> read_window;
     std::function<ThreadsSnapshot()> read_threads;
     // Writes a PNG named after the argument (validated: 1-48 of A-Z a-z 0-9 _ -),
-    // or a time-stamped name when it is empty, of the region (cut at native resolution,
-    // never scaled; refused when it does not lie inside the client area) or the whole area.
-    std::function<ScreenshotResult(std::string_view name, const ScreenshotRegion& region)> take_screenshot;
+    // or a time-stamped name when it is empty, of the region (cut at native resolution;
+    // refused when it does not lie inside the client area) or the whole area, shrunk
+    // afterwards as `scale` says.
+    std::function<ScreenshotResult(std::string_view name, const ScreenshotRegion& region, const ScreenshotScale& scale)>
+        take_screenshot;
     // Queues SDL events for the game in order; returns an error text, or an
     // empty string on success. Left empty when input is disabled.
     std::function<std::string(const std::vector<InputEvent>&)> send_input;
@@ -287,8 +299,20 @@ struct Handlers {
     // loads, the main loop handled a key press only 2-7 s later.
     int wait_timeout_ms = 10000;
     int poll_interval_ms = 10;
-    int key_settle_ms = 100;     // key, text and mouse commands wait this long before reading the state
+    // key, text and mouse commands wait at most this long before reading the state: all of it
+    // with settle_frames 0, else only until the frames came.
+    int key_settle_ms = 100;
+    // Above 0, with the main thread: after input went into the game's queue, a command waits
+    // until this many outer frames that began after it have run, instead of a fixed time
+    // (SettleInput in protocol.cpp). 0: the fixed waits of Tongs 0.38 and older. The plugin
+    // sets kSettleFrames unless the frame_settle setting is off.
+    int settle_frames = 0;
 };
+
+// Outer frames a command lets the game run after input before it reads the state or sends
+// the next event: the first of them takes the events from the queue and acts on them, the
+// second draws what that changed.
+inline constexpr int kSettleFrames = 2;
 
 // Protocol: UTF-8 lines. A request is one command line; the answer is one JSON object on
 // one line. `client` is the pipe instance (from 1) that sent the line, for the log. The
@@ -374,6 +398,10 @@ std::string JsonEscape(std::string_view text);
 
 // Why `region` does not lie inside a width x height client area, or an empty string.
 std::string RegionError(const ScreenshotRegion& region, int width, int height);
+
+// The size a width x height picture is written at under `scale`: rounded to whole pixels,
+// at least 1 x 1 and never larger than the picture.
+void ScaledSize(const ScreenshotScale& scale, int width, int height, int& out_width, int& out_height);
 
 // "tongs" when `save load` made the session `session` (StateSnapshot::load), else null:
 // `loaded_by` of the entered_game notification.

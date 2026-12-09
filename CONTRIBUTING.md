@@ -102,3 +102,9 @@ change of the symbols, verify them against the game and rewrite the lock:
 cmake -S . -B build -DEU4_EXE="C:/Program Files (x86)/Steam/steamapps/common/Europa Universalis IV/eu4.exe"
 cmake --build build --config Release --target tongs-check
 ```
+
+`tests/checks/` holds live checks: a set file and its drivers, which play a loaded game
+through the pipe and fail when the game did not do what a command asked.
+`input-settle.toml` is the one to play after a change to how input commands wait. Its
+header has the command; it needs the team's check runner (hidden game starts on a private
+profile), so CI does not run it.
