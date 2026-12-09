@@ -117,7 +117,7 @@ struct ScreenshotResult {
     std::string path;      // UTF-8, absolute
     int width = 0;         // of the PNG: the region's or the client area's, shrunk when a scale asked for it
     int height = 0;
-    int native_width = 0;  // of the same picture before it was shrunk; equal to width and height when it was not
+    int native_width = 0;  // of the same picture before it was shrunk; 0 or equal to width and height when it was not
     int native_height = 0;
     int window_width = 0;  // of the client area the picture was cut from
     int window_height = 0;

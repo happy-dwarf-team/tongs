@@ -2920,7 +2920,7 @@ std::string ScreenshotCommand(const Request& r) {
     }
     // Only when the picture was shrunk: the size it was cut at, so a client can turn a pixel
     // of the PNG back into client pixels.
-    if (shot.native_width != shot.width || shot.native_height != shot.height) {
+    if (shot.native_width > 0 && (shot.native_width != shot.width || shot.native_height != shot.height)) {
         cut += ",\"scaled_from\":{\"width\":" + std::to_string(shot.native_width) + ",\"height\":" +
                std::to_string(shot.native_height) + "}";
     }
