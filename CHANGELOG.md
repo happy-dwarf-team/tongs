@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.39.0](https://github.com/happy-dwarf-team/tongs/compare/v0.38.0...v0.39.0) (2026-12-09)
+
+
+### Features
+
+* **input:** settle after input by frames; screenshot scale= and max_width= ([#263](https://github.com/happy-dwarf-team/tongs/issues/263)) ([090f30c](https://github.com/happy-dwarf-team/tongs/commit/090f30cbdc9fbe313d2f86da8f0b52853340d165))
+* **pipe:** expect_session refuses a command after a load ([#260](https://github.com/happy-dwarf-team/tongs/issues/260)) ([60e6940](https://github.com/happy-dwarf-team/tongs/commit/60e6940ec1932f80eba49f4030c7f81ceadd01d8))
+
 ## [0.38.0](https://github.com/happy-dwarf-team/tongs/compare/v0.37.0...v0.38.0) (2026-12-03)
 
 
