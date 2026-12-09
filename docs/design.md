@@ -882,6 +882,62 @@ run in the menu (159/s unfocused) and stop while a save loads from it (3.5 s
 of `main thread busy`). A minimized window was checked on 2026-11-09 ("Input
 gaps (2026-11-09)" below): 8 outer frames per second.
 
+## The settle after input (2026-12-09)
+
+After an input command put its events into the game's SDL queue, Tongs has to
+give the game time to take them before it reads the state for the answer or
+sends the next event. Up to 0.38 that was a fixed sleep: 100 ms after the
+events, 50 ms between a move and the press. A paused game draws an outer frame
+every 6–16 ms, so most of that time nothing happened.
+
+`SettleInput` (`src/protocol.cpp`) waits for frames instead. A main-thread job
+runs after the next outer frame ("Dispatcher"), and that frame may have read
+the queue before the events went in; the frame after it cannot have. So for
+two frames that began after the input it runs three empty jobs, each queued
+when the one before returned. The old time is the upper bound: when the jobs
+have not run by then (a long tick, a save loading in one outer frame, a
+`cancel` that withdrew a job), the rest of it is slept, and `settled_frames`
+in the answer is lower than 2. Without the dispatcher, or with
+`frame_settle = false`, it is the fixed sleep, and the answer has no
+`settled_frames`.
+
+Two frames, not one: the first takes the events and acts on them, and the
+interface writes what it hovers and what a widget shows when it draws the
+second.
+
+### Live check (2026-12-09)
+
+`tests/checks/input-settle.toml` plays `tests/checks/input_settle.py` once per
+arm in a hidden game (1.37.5, no mods, a save of 1719, 3440×1440): 41 inputs,
+39 of them followed by a read that shows whether the game had taken the input,
+in the command's own answer or in the very next command.
+
+| Input | Sent | Proof | Shown at the first read: frames | fixed | Wait in the plugin, median (max) ms: frames | fixed |
+| --- | ---: | --- | --- | --- | ---: | ---: |
+| `key space` | 6 | `paused` flips in the answer | 6 | 6 | 33 (101) | 101 (102) |
+| `key q` / `e` / `r` / `w` | 8 | `map_mode` changes in the answer | 8 | 8 | 38 (65) | 101 (102) |
+| `ui click` on the speed buttons | 4 | `speed` ±1 in the answer | 4 | 4 | 155 (176) | 218 (221) |
+| `move X Y` | 5 | `cursor`: the point, pointer `tongs` | 5 | 5 | 34 (39) | 100 (103) |
+| `click X Y` on a province | 3 | `selection`: that province's view | 3 | 3 | 70 (101) | 101 (102) |
+| `key escape` on that view | 3 | `selection`: no view | 0 | 0 | 42 (54) | 100 (101) |
+| `key grave` (the console) | 2 | `ui find //console_edit` | 2 | 2 | 42 (44) | 102 (103) |
+| `text abc`, `text xyz` | 2 | the field's text | 2 | 2 | 38 (39) | 101 (101) |
+| `key backspace` | 6 | the field's text | 6 | 6 | 38 (45) | 101 (102) |
+| `scroll ±2 X Y` | 2 | none (no read has the camera's height) | – | – | 42 (43) | 104 (107) |
+
+- Every input the fixed wait showed at the first read, the frames showed too:
+  36 of 39 in both arms. The waits of the 41 inputs add up to 2.3 s by frames
+  and 4.6 s fixed.
+- `key escape` is the game's own delay, not the settle's: the province's view
+  was gone 313–391 ms after the answer by frames and 281 ms after it with the
+  fixed wait, so about 0.35–0.4 s after the key in both. The first two runs
+  of the check, which did not look again, failed on it in both arms alike.
+- The bound held: one `key space` and one `click` (the frame that opens a
+  province's view) counted 1 frame in 0.1 s, and the answers still had the
+  new state.
+- The times are of hidden games on shared slots, beside other sessions' work:
+  they show the order of the two waits, not a measurement.
+
 ## Widget tree (0.5.0)
 
 `ui tree` and `ui find` are main-thread reads: `src/game_ui.cpp` copies the

@@ -6,13 +6,15 @@
 `frames` expects the settle by frames (`settled_frames` in the answers), `fixed` the fixed wait of
 `frame_settle = false` (no such member). Every input is followed by its proof: the state in the command's own
 answer where the state shows it (the pause, the map mode, the speed), else the very next read (`cursor`,
-`selection`, `ui find`). A step the game has not taken by then fails the check.
+`selection`, `ui find`). A step the game has not taken by then fails the check, and the driver then looks for
+the effect for 2 s more, to say how late it came (`late_ms`). One effect is late in the game itself: a province's
+view closes about 0.3 s after `key escape` with either wait, so that step passes when the view closes in that time.
 
 It also writes the game window as a PNG whole, by `scale=`, by `max_width=` and as a scaled region, and copies the
 files into the run folder.
 
 driver.json: `steps` (every input with its time, `settled_frames` and proof), `groups` (per kind: how many were
-taken, the median and the longest time, the frames counted) and `screenshots`.
+taken, how late the others were shown, the median and the longest time, the frames counted) and `screenshots`.
 
 It runs under the lab's check runner, which gives the run through the environment (LAB_REPO, LAB_RUN_DIR, ...).
 """
@@ -28,6 +30,7 @@ import check_driver  # noqa: E402
 
 MODE = sys.argv[1] if len(sys.argv) > 1 else "frames"
 PROVINCES_WANTED = 3
+LATE_LIMIT_S = 2.0  # how long a missing effect is looked for after the answer
 
 
 class Steps:
@@ -46,6 +49,7 @@ class Steps:
                 "settled_frames": answer.get("settled_frames"), "taken": None, "proof": None}
         if "hover_attempts" in answer:
             step["hover_attempts"] = answer["hover_attempts"]
+        self.answered = time.monotonic()
         self.steps.append(step)
         self.check.expect(step["ok"], f"{command}: {answer.get('error')}")
         if step["ok"]:
@@ -55,21 +59,36 @@ class Steps:
                 self.check.expect(step["settled_frames"] is None, f"{command}: settled_frames with the fixed wait")
         return answer, step
 
-    def prove(self, step, taken, proof):
+    def prove(self, step, taken, proof, again=None, slow=False):
+        """`taken`: the first read after the answer showed the input's effect. When it did not, `again` (a read
+        that answers whether it shows now) is asked for up to LATE_LIMIT_S, and `late_ms` is when it first did.
+        `slow`: an effect the game itself shows late (a view that closes), so showing it within the limit passes."""
         step["taken"] = bool(taken)
         step["proof"] = proof
-        self.check.expect(taken, f"{step['request']}: not taken ({proof})")
-        return bool(taken)
+        if not taken and again is not None:
+            step["late_ms"] = None
+            while time.monotonic() - self.answered < LATE_LIMIT_S:
+                if again():
+                    step["late_ms"] = round((time.monotonic() - self.answered) * 1000, 1)
+                    break
+                time.sleep(0.005)
+            late = f"; shown {step['late_ms']} ms after the answer" if step["late_ms"] is not None else "; never shown"
+            step["proof"] = proof = proof + late
+        shown = taken or (slow and step.get("late_ms") is not None)
+        self.check.expect(shown, f"{step['request']}: not taken ({proof})")
+        return bool(shown)
 
     def groups(self):
         out = {}
         for step in self.steps:
-            g = out.setdefault(step["group"], {"inputs": 0, "proven": 0, "taken": 0, "ms": [], "frames": {}})
+            g = out.setdefault(step["group"], {"inputs": 0, "proven": 0, "taken": 0, "late_ms": [], "ms": [], "frames": {}})
             g["inputs"] += 1
             g["ms"].append(step["ms"])
             if step["taken"] is not None:
                 g["proven"] += 1
                 g["taken"] += step["taken"]
+            if "late_ms" in step:
+                g["late_ms"].append(step["late_ms"])
             if step["settled_frames"] is not None:
                 key = str(step["settled_frames"])
                 g["frames"][key] = g["frames"].get(key, 0) + 1
@@ -125,7 +144,8 @@ def pointer(check, s, cx, cy):
 
 
 def province_clicks(check, s, cx, cy):
-    """`click` on the map opens the province's view, and `key escape` closes it: the next `selection` says so."""
+    """`click` on the map opens the province's view: the next `selection` says so. `key escape` closes it, which
+    the game shows about 0.3 s later with either wait, so that one is looked for (`slow`)."""
     tag = s.game.player()["tag"]
     country = s.game.country(tag)
     candidates = [p for p in [country.get("capital"), *country.get("provinces", [])] if p][:16]
@@ -140,19 +160,21 @@ def province_clicks(check, s, cx, cy):
             continue  # a widget or a unit is under the middle of the window: a click would go elsewhere
         _, step = s.send("click", f"click {cx} {cy}")
         view = s.game.selection()["view"]
-        opened = s.prove(step, view.get("visible") and view.get("province") == province,
-                         f"selection: view of {view.get('province')}, visible {view.get('visible')}; clicked {province}")
-        if opened:
+        shows = lambda v: v.get("visible") and v.get("province") == province  # noqa: E731
+        s.prove(step, shows(view), f"selection: view of {view.get('province')}, visible {view.get('visible')}; clicked {province}",
+                again=lambda: shows(s.game.selection()["view"]))
+        if shows(s.game.selection()["view"]):
             _, step = s.send("key: escape", "key escape")
             view = s.game.selection()["view"]
-            s.prove(step, not view.get("visible"), f"selection: view visible {view.get('visible')}")
+            s.prove(step, not view.get("visible"), f"selection: view visible {view.get('visible')}",
+                    again=lambda: not s.game.selection()["view"].get("visible"), slow=True)
         done += 1
     check.set("provinces_clicked", done)
     check.expect(done == PROVINCES_WANTED, f"only {done} of {PROVINCES_WANTED} provinces had the map under the pointer")
 
 
 def console_field(s):
-    matches = s.game.call("ui find console_edit all").get("matches", [])
+    matches = s.game.call("ui find //console_edit all").get("matches", [])
     visible = [m for m in matches if m.get("visible")]
     return visible[0] if visible else None
 
@@ -162,8 +184,11 @@ def console_text(check, s):
     Nothing is entered: the field is emptied again and the console closed."""
     _, step = s.send("key: console", "key grave")
     field = console_field(s)
-    if not s.prove(step, field is not None, f"ui find console_edit: {'visible' if field else 'not visible'}"):
-        return
+    if not s.prove(step, field is not None, f"ui find console_edit: {'visible' if field else 'not visible'}",
+                   again=lambda: console_field(s) is not None):
+        field = console_field(s)
+        if field is None:
+            return
     text = field.get("text", "")
     for part in ("abc", "xyz"):
         _, step = s.send("text", f"text {part}")
@@ -177,7 +202,9 @@ def console_text(check, s):
             break
         text = field.get("text", "")
     _, step = s.send("key: console", "key grave")
-    s.prove(step, console_field(s) is None, "ui find console_edit: closed")
+    closed = console_field(s) is None
+    s.prove(step, closed, f"ui find console_edit: {'closed' if closed else 'still visible'}",
+            again=lambda: console_field(s) is None)
 
 
 def wheel(s, cx, cy):

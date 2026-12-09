@@ -125,8 +125,9 @@ game it has `in_game`, `pid` and `process_start_ms`; the other fields come with 
 
 ### A smaller picture: scale= and max_width=
 
-Without them the PNG has every pixel as captured. A whole 3440×1440 window is then 7–8 MB and
-takes about 0.4 s to write.
+Without them the PNG has every pixel as captured. A whole 3440×1440 window in the game is then
+7.9 MB and takes about 0.45 s; with `scale=50` it is 2.1 MB in 0.17 s, and with `max_width=1280`
+1.2 MB in 0.11 s.
 
 - `scale=P` writes both sides at `P` percent (1–100): `scale=50` is half the width and half the
   height.
