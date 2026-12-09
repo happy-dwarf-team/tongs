@@ -20,7 +20,7 @@ These need only `enabled = true`.
 | `state` | the game's state: `in_game`, the date, speed and pause, the session and the call counts; see [The state](#the-state) |
 | `window` | the game window: client `width` / `height`, `screen_x` / `screen_y`, `focused`, `minimized`, `thread_id` (the game's main thread), `dpi` |
 | `threads` | worker threads in each of the game's two pools, the `threads` option, process and main-thread CPU masks, ideal CPU and priority of the main thread, number of threads |
-| `screenshot [NAME] [region=X,Y,W,H]` | writes a PNG of the game window, also while it is covered, and answers with its `path`; see [Screenshots](#screenshots) |
+| `screenshot [NAME] [region=X,Y,W,H] [scale=P\|max_width=W]` | writes a PNG of the game window, or of a part of it, also while it is covered, and answers with its `path`; `scale=` and `max_width=` write it smaller; see [Screenshots](#screenshots) |
 | `frames [timeout=S]` | read on the game's main thread after a frame of its main loop: frames per second (`outer_per_s`, and `nested_per_s` for frames drawn inside a game update or a save load), counts and the longest gap between main-loop frames since the previous `frames`, and the main thread's `thread_id`; with `queued_ms`, `run_ms`, the game's `frame` counter and the fields of `state` read on that frame, so its `session` says which session the frame belongs to. Waits up to 10 s (`timeout=` up to 600) for a frame; while a save loads none comes, and the answer is `main thread busy` |
 | `ui find SEL [all] [stale] [limit=N]` | widgets that match the selector `SEL` (see [Widgets](#widgets)): `count`, `truncated` and up to 50 `matches` (`limit=` up to 5000), each with `path`, `type`, `visible`, `rect` and `click_point` in client pixels, and `text` / `enabled` / `stale` / `sprite` / `frame` / `flag` where they apply; `ui_scale` is the game's GUI scale (`game_ui_scale`) the rects were converted by. Read on the main thread, like `frames` |
 | `ui tree [SEL] [depth=N] [limit=N] [all]` | the widget tree from the top-level windows, or from the matches of `SEL`, as nested `widgets` (up to 200, `limit=` up to 5000); `depth=N` gives deeper levels only as `children_count` |
@@ -107,7 +107,7 @@ game it has `in_game`, `pid` and `process_start_ms`; the other fields come with 
 
 ## Screenshots
 
-`screenshot [NAME] [region=X,Y,W,H]` writes a PNG of the game window to
+`screenshot [NAME] [region=X,Y,W,H] [scale=P|max_width=W]` writes a PNG of the game window to
 `anvil/data/tongs/screenshots/`.
 
 - Tongs keeps the newest 100.
@@ -119,9 +119,36 @@ game it has `in_game`, `pid` and `process_start_ms`; the other fields come with 
 - Under Wine, `present_error` says when the frame at Present gave none (for one, while Anvil
   suspends Tongs).
 - `region=` takes client pixels, as `window`, `ui find` and `click` use them. It writes only that
-  part, cut at the window's native resolution and never scaled. The answer's `width` and `height`
-  are then the region's, with `region` and `window` (the client area's size) beside them.
+  part, cut at the window's native resolution. The answer's `width` and `height` are then the
+  region's, with `region` and `window` (the client area's size) beside them.
 - A region that does not lie inside the client area is refused, and nothing is written.
+
+### A smaller picture: scale= and max_width=
+
+Without them the PNG has every pixel as captured. A whole 3440×1440 window in the game is then
+7.9 MB and takes about 0.45 s; with `scale=50` it is 2.1 MB in 0.17 s, and with `max_width=1280`
+1.2 MB in 0.11 s.
+
+- `scale=P` writes both sides at `P` percent (1–100): `scale=50` is half the width and half the
+  height.
+- `max_width=W` writes the picture at most `W` pixels wide (1–65535) and its height by the same
+  ratio. A picture that is already that narrow is written as captured.
+- One of the two, once. Neither enlarges a picture.
+- With `region=` the part is cut first and shrunk afterwards, so the region stays in client pixels.
+- Each new pixel is the average of the pixels it covers, so thin lines and text fade instead of
+  breaking up. Small interface text still blurs below about half size: read text with `ui find`,
+  or cut a `region` at full size.
+- The answer's `width` and `height` are the PNG's. `scaled_from` has the size before (the
+  region's or the client area's) whenever the picture was shrunk. Pixel `x` of the PNG is client
+  pixel `region.x + x * scaled_from.width / width` (`region.x` is 0 without a region), and `y`
+  the same way.
+- `blank` is judged on the picture before it is shrunk.
+
+```powershell
+.\scripts\tongs.ps1 'screenshot menu scale=50'
+# {"ok":true,"command":"screenshot","path":"C:\\...\\screenshots\\menu.png","width":1720,"height":720,
+#  "scaled_from":{"width":3440,"height":1440},"bytes":...,"method":"print_window","blank":false}
+```
 
 ## How input commands behave
 
@@ -134,8 +161,29 @@ game it has `in_game`, `pid` and `process_start_ms`; the other fields come with 
 - A pause (also the one that ends `run_until`) answers once the date has stayed the same for three
   frames. The day the game is in when the pause takes hold still ends.
 - `key`, `text` and the mouse commands do not expect a change. They answer with the state read
-  0.1 s after the input.
+  once the game had time to take the input: [The settle after input](#the-settle-after-input).
 - Input commands from different clients take turns.
+
+### The settle after input
+
+After `key`, `text`, `move`, `click`, `scroll` or `ui click` put events into the game's queue,
+Tongs waits before it reads the state for the answer, and before the command's next step (between
+a move and the press, and around a click with `mods=`).
+
+- **By frames.** It waits until two frames of the game's main loop that began after the events
+  went in have run: the first takes the events from the queue and acts on them, the second draws
+  what that changed. A paused game draws a frame every 6–16 ms.
+- **Never longer than before.** The wait also ends after 0.1 s (0.05 s between a move and the
+  press) when the frames have not come by then: in a long tick at a high speed, or while a save
+  loads. Up to Tongs 0.38 every such wait took that whole time.
+- **`settled_frames`** in the answer is the number of frames the last wait of the command counted:
+  2, or fewer when the time ran out first. With fewer, the state in the answer may be from before
+  the input, as it could be with the fixed wait.
+- **`frame_settle = false`** in `anvil/data/tongs/settings.toml` (for one start:
+  `ANVIL_TONGS_FRAME_SETTLE=false`) brings the fixed waits back; the answers then have no
+  `settled_frames`. Without `anvil-game`'s frames the waits are the fixed ones too.
+- The settle covers the game taking the input, not an effect that takes its own time: a window
+  that slides in, a tooltip's delay. Wait for a widget with `ui click SEL wait=S`, or read again.
 
 ### How pause, resume and speed press the buttons
 

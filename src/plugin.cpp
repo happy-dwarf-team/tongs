@@ -226,10 +226,11 @@ struct Tongs : anvil::Plugin {
             }
         }
         handlers.take_screenshot = [folder = data_dir / "screenshots"](std::string_view name,
-                                                                       const tongs::ScreenshotRegion& region) {
+                                                                       const tongs::ScreenshotRegion& region,
+                                                                       const tongs::ScreenshotScale& scale) {
             // Anvil takes Tongs' hooks out while it suspends it, so the Present hook would never answer.
             const bool suspended = g_suspended.load(std::memory_order_acquire);
-            return tongs::TakeScreenshot(folder, name, region,
+            return tongs::TakeScreenshot(folder, name, region, scale,
                                          suspended ? "Anvil suspended Tongs in this ironman or multiplayer game, so "
                                                      "its Present hook does not run"
                                                    : "");
@@ -405,7 +406,10 @@ struct Tongs : anvil::Plugin {
                 host.warn("{}; mouse commands send SDL events only", error);
             }
         }
+        // After input, a command waits for frames instead of a fixed 0.1 s (SettleInput); the frames need the main thread.
+        handlers.settle_frames = config.frame_settle ? tongs::kSettleFrames : 0;
         host.info("{}", config.input ? "input commands enabled" : "input commands disabled (input = false)");
+        if (config.input && !config.frame_settle) host.info("input commands wait a fixed 0.1 s (frame_settle = false)");
         if (config.game_calls.enabled) {
             std::string allowed;
             for (const auto& name : config.game_calls.allow) allowed += (allowed.empty() ? "" : ", ") + name;

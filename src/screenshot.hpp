@@ -17,10 +17,13 @@ namespace tongs {
 // says why the hook does not run now (Anvil suspended Tongs): the frame at
 // Present is then skipped at once, with that reason in `present_error`.
 // A `region` that is not whole is cut from the captured client area at native
-// resolution (never scaled); one that does not lie inside it (RegionError) is
-// refused and nothing is written. Any thread but the main thread may call it.
+// resolution; one that does not lie inside it (RegionError) is refused and
+// nothing is written. A `scale` then shrinks what is written (ScaledSize,
+// ShrinkPixels); `blank` is judged before that. Any thread but the main thread
+// may call it.
 ScreenshotResult TakeScreenshot(const std::filesystem::path& folder, std::string_view name,
-                                const ScreenshotRegion& region = {}, std::string_view present_off = {});
+                                const ScreenshotRegion& region = {}, const ScreenshotScale& scale = {},
+                                std::string_view present_off = {});
 
 inline constexpr int kMaxScreenshots = 100;
 

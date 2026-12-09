@@ -114,12 +114,50 @@ std::string StateFields(const StateSnapshot& s) {
     return out + process;
 }
 
+// After input went into the game's queue: gives the game time to take it before the state
+// is read or the next event goes in, at most `limit_ms`.
+//
+// With settle_frames above 0 and the main thread it waits for that many outer frames that
+// began after the input. A main-thread job runs after the next outer frame, and that frame
+// may have taken its events from the queue before the input went in; the frame after it
+// cannot have. So one job more than settle_frames runs, each queued when the one before it
+// returned. When the frames do not come within limit_ms (a long tick, a save loading), or a
+// `cancel` withdrew a job, the rest of limit_ms is waited out, as the fixed wait would.
+//
+// Otherwise it sleeps limit_ms: what Tongs 0.38 and older always did (frame_settle = false).
+// Returns the frames counted, or -1 after the fixed wait.
+int SettleInput(const Handlers& h, int limit_ms) {
+    if (h.settle_frames <= 0 || !h.dispatcher) {
+        h.sleep_ms(limit_ms);
+        return -1;
+    }
+    const std::uint64_t deadline = h.now_ms() + static_cast<std::uint64_t>(limit_ms);
+    int frames = 0;
+    for (int job = 0; job <= h.settle_frames; ++job) {
+        const std::uint64_t now = h.now_ms();
+        if (now >= deadline) break;
+        const Dispatcher::Outcome o =
+            h.dispatcher->Run(Dispatcher::Kind::Read, [] { return std::string(); }, static_cast<int>(deadline - now));
+        if (!o.ran) break;
+        if (job > 0) ++frames;
+    }
+    if (frames < h.settle_frames) {
+        const std::uint64_t now = h.now_ms();
+        if (now < deadline) h.sleep_ms(static_cast<int>(deadline - now));
+    }
+    return frames;
+}
+
+// `,"settled_frames":N` for the answer of a command that settled by frames, else nothing.
+std::string SettledMember(int frames) { return frames < 0 ? std::string() : ",\"settled_frames\":" + std::to_string(frames); }
+
 // Answer of an input command: what it did, then the state read afterwards.
 struct ActionResult {
     bool ok = true;
     std::string error;
     int presses = 0;
     std::uint64_t waited_ms = 0;
+    int settled_frames = -1;  // of the last settle by frames; -1 without one (SettleInput)
     std::string extra;  // command-specific JSON members, each starting with a comma
     const char* via = nullptr;  // pause, resume, speed: "button" or "key" (ADR 0005)
     StateSnapshot state;
@@ -132,6 +170,7 @@ std::string ActionJson(std::string_view command, const ActionResult& r) {
     out += ",\"presses\":" + std::to_string(r.presses);
     if (r.via) out += std::string(",\"via\":\"") + r.via + "\"";
     out += ",\"waited_ms\":" + std::to_string(r.waited_ms);
+    out += SettledMember(r.settled_frames);
     out += r.extra;
     out += "," + StateFields(r.state) + "}";
     return out;
@@ -141,13 +180,14 @@ class Actions {
 public:
     explicit Actions(const Handlers& handlers) : h_(handlers) {}
 
-    // Queues the events and reads the state after a short pause, without expecting a change.
+    // Queues the events and reads the state once the game had time to take them (SettleInput),
+    // without expecting a change.
     ActionResult Settled(const std::vector<InputEvent>& events, int presses, std::string extra = {}) {
         ActionResult r;
         r.extra = std::move(extra);
         const std::uint64_t start = h_.now_ms();
         if (!Send(events, presses, r)) return Finish(r, start);
-        h_.sleep_ms(h_.key_settle_ms);
+        r.settled_frames = SettleInput(h_, h_.key_settle_ms);
         return Finish(r, start);
     }
 
@@ -588,7 +628,8 @@ std::string PointAt(const Handlers& h, int x, int y) {
            (h.set_cursor ? "virtual" : "events only") + "\"";
 }
 
-constexpr int kClickMoveSettleMs = 50;  // a few frames between moving the pointer and pressing
+// Between moving the pointer and pressing: the frames of SettleInput, or all of it without them.
+constexpr int kClickMoveSettleMs = 50;
 constexpr int kHoverAttempts = 3;       // moves before `covered` when the game reports no hovered widget
 constexpr int kMaxScrollSteps = 20;
 
@@ -633,7 +674,7 @@ std::string MouseCommand(const Handlers& h, std::string_view command, std::strin
         const std::string point = PointAt(h, x, y);
         ActionResult moved = actions.Settled({MoveTo(x, y)}, 0);
         if (!moved.ok) return ActionJson(command, moved);
-        h.sleep_ms(kClickMoveSettleMs);
+        SettleInput(h, kClickMoveSettleMs);
         std::vector<InputEvent> presses;
         for (int c = 1; c <= count; ++c) {
             InputEvent down;
@@ -685,7 +726,7 @@ std::string MouseCommand(const Handlers& h, std::string_view command, std::strin
         // so the move must be seen before the wheel turns, as for a click.
         ActionResult moved = actions.Settled({MoveTo(x, y)}, 0);
         if (!moved.ok) return ActionJson(command, moved);
-        h.sleep_ms(kClickMoveSettleMs);
+        SettleInput(h, kClickMoveSettleMs);
     }
     const int one = steps > 0 ? 1 : -1;
     for (int i = 0; i != steps; i += one) {
@@ -828,6 +869,7 @@ Refusal ClickUnavailable(const Handlers& h) {
 
 struct ClickOutcome {
     bool ok = false;
+    int settled_frames = -1;  // of the settle after the click, as ActionResult's
     std::string error;    // "covered", or an error text
     std::string members;  // the point and the hover check
     std::uint64_t clicked_at = 0;  // when the button events were queued
@@ -864,14 +906,14 @@ HoverOutcome HoverCheck(const Handlers& h, std::uintptr_t target, const UiRect& 
                 out.error = error;
                 return out;
             }
-            h.sleep_ms(kClickMoveSettleMs);
+            SettleInput(h, kClickMoveSettleMs);
             h.set_cursor(x, y);
         }
         if (std::string error = h.send_input({MoveTo(x, y)}); !error.empty()) {
             out.error = error;
             return out;
         }
-        h.sleep_ms(kClickMoveSettleMs);
+        SettleInput(h, kClickMoveSettleMs);
         // The game picks the widget under the pointer once per frame. A job may run
         // after a frame that began before the move; one queued after it returned cannot.
         Dispatcher::Outcome o = h.dispatcher->Run(Dispatcher::Kind::Read, [] { return std::string(); }, timeout_ms);
@@ -957,19 +999,19 @@ ClickOutcome ClickWidget(const Handlers& h, std::uintptr_t target, const UiRect&
             }
             return fail(error);
         }
-        h.sleep_ms(kClickMoveSettleMs);
+        SettleInput(h, kClickMoveSettleMs);
     }
     std::string error = h.send_input({down, up});
     if (error.empty()) c.clicked_at = h.now_ms();
     if (mods != 0) {
-        if (error.empty()) h.sleep_ms(h.key_settle_ms);
+        if (error.empty()) c.settled_frames = SettleInput(h, h.key_settle_ms);
         if (std::string released = h.send_input(ModifierEvents(mods, false)); !released.empty() && error.empty()) {
             error = "the modifier keys were not released: " + released;
         }
         settle = false;  // already settled with the keys held
     }
     if (!error.empty()) return fail(error);
-    if (settle) h.sleep_ms(h.key_settle_ms);
+    if (settle) c.settled_frames = SettleInput(h, h.key_settle_ms);
     c.ok = true;
     c.state = h.read_state();
     return c;
@@ -1045,7 +1087,7 @@ std::string UiClickAct(const Handlers& h, const UiRequest& request) {
     ClickOutcome c = ClickWidget(h, w.address, w.rect, timeout_ms, !option, request.mods);
     if (c.ok && option) {
         NoteChoice(h, *event, *option, before, "ui click");
-        h.sleep_ms(h.key_settle_ms);
+        c.settled_frames = SettleInput(h, h.key_settle_ms);
         c.state = h.read_state();
     }
     std::string out = std::string("{\"ok\":") + Bool(c.ok);
@@ -1055,7 +1097,7 @@ std::string UiClickAct(const Handlers& h, const UiRequest& request) {
         out += ",\"event_option\":{\"id\":" + Quote(event->id) + ",\"number\":" + std::to_string(option->number) +
                ",\"option_index\":" + std::to_string(option->index) + "}";
     }
-    out += UiScaleMember(s.tree) + ",\"waited_ms\":" + std::to_string(h.now_ms() - start);
+    out += UiScaleMember(s.tree) + ",\"waited_ms\":" + std::to_string(h.now_ms() - start) + SettledMember(c.settled_frames);
     return out + "," + StateFields(c.state) + "}";
 }
 
@@ -2815,14 +2857,29 @@ std::string ThreadsCommand(const Request& r) {
     return ThreadsJson(r.handlers.read_threads());
 }
 
-// screenshot [NAME] [region=X,Y,W,H]: the region is cut at native resolution, never scaled.
+// screenshot [NAME] [region=X,Y,W,H] [scale=P|max_width=W]: the region is cut at native
+// resolution; scale= and max_width= then shrink what is written.
 std::string ScreenshotCommand(const Request& r) {
     if (!r.handlers.take_screenshot) return Error("screenshots unavailable");
     constexpr char kNameError[] = "screenshot takes an optional name of 1-48 letters, digits, _ or -";
+    constexpr char kScaleError[] =
+        "screenshot takes an optional scale=P (percent, 1-100) or max_width=W (pixels, 1-65535), one of them, once";
     std::string_view name;
     bool named = false;
+    bool scaled = false;
     ScreenshotRegion region;
+    ScreenshotScale scale;
     for (const std::string_view word : SplitWords(r.argument)) {
+        if (word.starts_with("scale=") || word.starts_with("max_width=")) {
+            const bool percent = word.starts_with("scale=");
+            int n = 0;
+            if (scaled || !ParseInt(word.substr(percent ? 6 : 10), n) || n < 1 || n > (percent ? 100 : 65535)) {
+                return Error(kScaleError);
+            }
+            (percent ? scale.percent : scale.max_width) = n;
+            scaled = true;
+            continue;
+        }
         if (word.starts_with("region=")) {
             // Exactly four integers between commas: a part that is not one fails the whole.
             std::vector<int> numbers;
@@ -2853,13 +2910,19 @@ std::string ScreenshotCommand(const Request& r) {
         name = word;
         named = true;
     }
-    const ScreenshotResult shot = r.handlers.take_screenshot(name, region);
+    const ScreenshotResult shot = r.handlers.take_screenshot(name, region, scale);
     if (!shot.ok) return Error(shot.error);
     std::string cut;
     if (!region.whole()) {
         cut = ",\"region\":{\"x\":" + std::to_string(region.x) + ",\"y\":" + std::to_string(region.y) + ",\"w\":" +
               std::to_string(region.w) + ",\"h\":" + std::to_string(region.h) + "},\"window\":{\"width\":" +
               std::to_string(shot.window_width) + ",\"height\":" + std::to_string(shot.window_height) + "}";
+    }
+    // Only when the picture was shrunk: the size it was cut at, so a client can turn a pixel
+    // of the PNG back into client pixels.
+    if (shot.native_width > 0 && (shot.native_width != shot.width || shot.native_height != shot.height)) {
+        cut += ",\"scaled_from\":{\"width\":" + std::to_string(shot.native_width) + ",\"height\":" +
+               std::to_string(shot.native_height) + "}";
     }
     return "{\"ok\":true,\"command\":\"screenshot\",\"path\":\"" + JsonEscape(shot.path) + "\",\"width\":" +
            std::to_string(shot.width) + ",\"height\":" + std::to_string(shot.height) + cut + ",\"bytes\":" +
@@ -2981,7 +3044,7 @@ constexpr Command kCommands[] = {
     {"state", Read, false, "state", &StateCommand},
     {"window", Read, false, "window", &WindowCommand},
     {"threads", Read, false, "threads", &ThreadsCommand},
-    {"screenshot", Read, false, "screenshot [NAME] [region=X,Y,W,H]", &ScreenshotCommand},
+    {"screenshot", Read, false, "screenshot [NAME] [region=X,Y,W,H] [scale=P|max_width=W]", &ScreenshotCommand},
     {"frames", Read, true, "frames [timeout=S]", &FramesHandler},
     {"ui find", Read, true, "ui find SEL [all] [stale] [limit=N]", &UiCommand},
     {"ui tree", Read, true, "ui tree [SEL] [depth=N] [limit=N] [all]", &UiCommand},
@@ -3191,6 +3254,23 @@ std::string RegionError(const ScreenshotRegion& region, int width, int height) {
     return "region " + std::to_string(region.x) + "," + std::to_string(region.y) + "," + std::to_string(region.w) + "," +
            std::to_string(region.h) + " does not lie inside the " + std::to_string(width) + "x" + std::to_string(height) +
            " client area; nothing was written";
+}
+
+void ScaledSize(const ScreenshotScale& scale, int width, int height, int& out_width, int& out_height) {
+    out_width = width;
+    out_height = height;
+    if (width < 1 || height < 1) return;
+    const auto part = [](int side, std::int64_t of, std::int64_t in) {
+        return static_cast<int>(std::max<std::int64_t>(1, (side * of + in / 2) / in));  // rounded to the nearest
+    };
+    if (scale.max_width > 0) {
+        if (width <= scale.max_width) return;
+        out_width = scale.max_width;
+        out_height = part(height, scale.max_width, width);
+    } else if (scale.percent >= 1 && scale.percent < 100) {
+        out_width = part(width, scale.percent, 100);
+        out_height = part(height, scale.percent, 100);
+    }
 }
 
 std::string HandleRequest(std::string_view line, const Handlers& handlers, int client) {

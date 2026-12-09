@@ -29,6 +29,13 @@ affects_gameplay = false
 label = "Command journal"
 description = "Writes every command a script or agent sends on the pipe, with its outcome and the game date, to anvil/data/tongs/journal/ (one file per game start, the newest 20 kept), so a test can be followed and repeated. Nothing of it goes into the game, its saves or multiplayer."
 
+[setting.frame_settle]
+type = "bool"
+default = true
+affects_gameplay = false
+label = "Settle input by frames"
+description = "After a key, text or mouse command, Tongs answers once the game has run a few frames, and after 0.1 s at the latest. Off: it always waits the whole 0.1 s, as Tongs 0.38 and older did."
+
 [setting.console_allow]
 type = "string"
 default = ""

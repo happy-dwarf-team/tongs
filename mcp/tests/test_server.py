@@ -83,6 +83,13 @@ LINES = [
     ("tongs_screenshot", {"name": "menu-1"}, "screenshot menu-1"),
     ("tongs_screenshot", {"region": {"x": 0, "y": 10, "w": 640, "h": 360}}, "screenshot region=0,10,640,360"),
     ("tongs_screenshot", {"name": "top", "region": {"x": 5, "y": 0, "w": 1, "h": 1}}, "screenshot top region=5,0,1,1"),
+    ("tongs_screenshot", {"scale": 50}, "screenshot scale=50"),
+    ("tongs_screenshot", {"name": "small", "max_width": 1720}, "screenshot small max_width=1720"),
+    (
+        "tongs_screenshot",
+        {"region": {"x": 0, "y": 10, "w": 640, "h": 360}, "scale": 25},
+        "screenshot region=0,10,640,360 scale=25",
+    ),
     ("tongs_wait_until", {"date": "1720.1.1"}, "wait_until 1720.1.1"),
     ("tongs_wait_until", {"date": "1720.1.1.12", "timeout": 60, "max_pause": 5}, "wait_until 1720.1.1.12 timeout=60 max_pause=5"),
     ("tongs_run_until", {"date": "1719.6.1"}, "run_until 1719.6.1"),
@@ -282,6 +289,12 @@ async def test_answer_that_is_not_json_is_an_error():
         ("tongs_screenshot", {"region": {"x": 0, "y": 0, "w": 0, "h": 5}}),
         ("tongs_screenshot", {"region": {"x": 0, "y": 0, "w": 5}}),
         ("tongs_screenshot", {"region": {"x": 0, "y": 0, "w": 5, "h": 5, "scale": 2}}),
+        ("tongs_screenshot", {"scale": 0}),
+        ("tongs_screenshot", {"scale": 101}),
+        ("tongs_screenshot", {"scale": 0.5}),
+        ("tongs_screenshot", {"max_width": 0}),
+        ("tongs_screenshot", {"max_width": 65536}),
+        ("tongs_screenshot", {"scale": 50, "max_width": 800}),
         ("tongs_ready", {"speed": 0}),
         ("tongs_ready", {"session": 0}),
         ("tongs_province", {"province_id": 0}),
@@ -432,6 +445,9 @@ async def test_screenshot_attaches_small_images(tmp_path: Path):
 
     cut = await call(pipe, "tongs_screenshot", {"image": True, "region": {"x": 0, "y": 0, "w": 1, "h": 1}})
     assert [c.type for c in cut.content] == ["text", "image"] and pipe.sent[-1] == "screenshot region=0,0,1,1"
+
+    small = await call(pipe, "tongs_screenshot", {"image": True, "scale": 50})
+    assert [c.type for c in small.content] == ["text", "image"] and pipe.sent[-1] == "screenshot scale=50"
 
 
 async def test_screenshot_of_another_game_is_refused_without_capturing():
