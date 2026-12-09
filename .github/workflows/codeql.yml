@@ -99,14 +99,12 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DTONGS_BUILD_TESTS=OFF
 
-      # tools: linked is the CodeQL bundle of this action version, which the runner
-      # image has in its toolcache once the image catches up; left out, the action
-      # takes a newer bundle when GitHub offers one and spends over a minute unpacking it.
+      # The default bundle, not `tools: linked`: with linked, init took 56-98 s in the
+      # team's plugins (medians of 5-8 runs, December 2026), Anvil's init without it 25 s.
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: c-cpp
           build-mode: manual
-          tools: linked
 
       - name: Build
         run: cmake --build build --config Release --target tongs --parallel
