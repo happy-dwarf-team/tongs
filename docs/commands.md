@@ -12,7 +12,9 @@ The full reference of the pipe protocol: every command and its answer, widget se
 
 ### Reads
 
-These need only `enabled = true`.
+These need only `enabled = true`. They go on in an ironman or multiplayer game where Anvil keeps
+Tongs suspended (the module **Reads in ironman and multiplayer**, on by default). Tongs 0.39 and
+older with Anvil 1.29 or newer answer `main thread busy` there.
 
 | Command | Answer |
 | --- | --- |

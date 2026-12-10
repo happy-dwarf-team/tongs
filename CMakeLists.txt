@@ -76,6 +76,12 @@ if(TONGS_BUILD_TESTS)
     add_executable(test_bridge tests/test_bridge.cpp)
     target_link_libraries(test_bridge PRIVATE tongs_transport)
     add_test(NAME bridge COMMAND test_bridge)
+    # The frames come through the handle Anvil does not suspend: game_frame.cpp against a stand-in host.
+    add_executable(test_frame tests/test_frame.cpp src/game_frame.cpp)
+    target_include_directories(test_frame PRIVATE $<TARGET_PROPERTY:tongs,INCLUDE_DIRECTORIES>)
+    target_link_libraries(test_frame PRIVATE tongs_core)
+    add_dependencies(test_frame tongs)  # the headers anvil gen writes
+    add_test(NAME frame COMMAND test_frame)
     # symbols.lock matches symbols.toml and says "ok" (anvil check without the game),
     # and every text has a translation in all eight files of plugin/translations/.
     add_test(NAME anvil_check COMMAND "${ANVIL_SDK_TOOL}" check "${CMAKE_CURRENT_SOURCE_DIR}/plugin" --complete-translations)

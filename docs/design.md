@@ -3087,11 +3087,24 @@ the UI guidelines, §6).
 Anvil suspends gameplay plugins in an ironman or multiplayer session unless
 the player allows them in `anvil/anvil.toml` (`allow_ironman = ["tongs"]`,
 `allow_multiplayer = ["tongs"]`; Tongs offers both as `"opt-in"`). Suspended,
-Tongs' cursor hook and nested-frame counter are out of the game, and Tongs
+Tongs' cursor hook is out of the game, and Tongs
 gets `anvil.suspended`: until `anvil.resumed` its input commands (except
 `release`) answer an error and `console` answers `suspended`, while reads
 (`state`, `ui`, `event list`, `frames`, notifications) go on; `help` reports
-`suspended`. Game calls are a second layer, the `game_calls` module with its
+`suspended`.
+
+The reads go on through a module of their own. From Anvil 1.29 a suspended
+plugin hears no events, and the dispatcher runs only in `anvil-game.frame`:
+subscribed through the plugin's handle, no read would be answered there
+(#259; Tongs 0.39 and older). The `reads` module has
+`affects_gameplay = false`, so Anvil never suspends it, and `FrameHostOf`
+subscribes the frames and hooks the nested-frame counter through its handle.
+What changes the game asks Tongs' own check of the suspension
+(`ActivityGate::Suspension`) before it reaches the dispatcher, as before. A
+player who turns the module off gets the plugin's handle, and the reads stop
+where Anvil suspends Tongs.
+
+Game calls are a second layer, the `game_calls` module with its
 own opt-ins: a game call in ironman needs both `"tongs"` and
 `"tongs.game_calls"` in `allow_ironman` (see "The game_calls module
 (0.35.0)"). Tongs refuses game calls on Anvil's verdict as well as on its own

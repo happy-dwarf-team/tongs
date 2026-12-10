@@ -68,7 +68,7 @@ std::uint64_t UnixNowMs() {
     return (ticks - 116'444'736'000'000'000ULL) / 10'000;
 }
 
-// anvil.suspended / anvil.resumed: Anvil took Tongs' hooks out of an ironman
+// anvil.suspended / anvil.resumed: Anvil took Tongs' own hooks out of an ironman
 // or multiplayer game the player did not allow it in (docs/design.md, "Gameplay").
 std::atomic<bool> g_suspended{false};
 
@@ -94,10 +94,13 @@ struct Tongs : anvil::Plugin {
             host.warn("cannot register {} ({})", TONGS_UI_SERVICE, error);
         }
         // Suspension stops tongs.navigation's calls too, with or without the pipe.
-        host.subscribe(ANVIL_EVENT_SUSPENDED, [host] {
+        // The reads go on: their frames come through the `reads` module, which Anvil does not suspend.
+        const tongs::FrameHost frames = tongs::FrameHostOf(host);
+        host.subscribe(ANVIL_EVENT_SUSPENDED, [host, reads_go_on = frames.is_module] {
             g_suspended.store(true, std::memory_order_release);
             host.warn("suspended by Anvil (ironman or multiplayer): input commands, game calls and navigation answer "
-                      "an error until the game session ends; reads go on");
+                      "an error until the game session ends; {}",
+                      reads_go_on ? "reads go on" : "module tongs.reads is off, so reads of the game stop on Anvil 1.29 and newer");
         });
         host.subscribe(ANVIL_EVENT_RESUMED, [host] {
             g_suspended.store(false, std::memory_order_release);
@@ -249,8 +252,8 @@ struct Tongs : anvil::Plugin {
         // Main-thread jobs run after anvil-game's outer frames; they live as long as the process.
         static tongs::Dispatcher dispatcher(handlers.now_ms);
         static tongs::FrameStats frame_stats;
-        if (const std::string error = tongs::SubscribeOuterFrames(&dispatcher, &frame_stats); error.empty()) {
-            if (const std::string nested = tongs::CountNestedFrames(&frame_stats); !nested.empty()) {
+        if (const std::string error = tongs::SubscribeOuterFrames(frames.host, &dispatcher, &frame_stats); error.empty()) {
+            if (const std::string nested = tongs::CountNestedFrames(frames.host, &frame_stats); !nested.empty()) {
                 host.warn("{}; frames reports no nested frames", nested);
             }
             handlers.dispatcher = &dispatcher;

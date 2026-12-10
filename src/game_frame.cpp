@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace tongs {
 namespace {
@@ -19,8 +20,16 @@ std::uint64_t NowMs() {
 
 }  // namespace
 
-std::string SubscribeOuterFrames(Dispatcher* dispatcher, FrameStats* stats) {
-    const anvil::Host host;
+FrameHost FrameHostOf(const anvil::Host& host) {
+    try {
+        if (const std::optional<anvil::Host> reads = host.module("reads")) return {*reads, true};
+    } catch (const anvil::Error& e) {
+        host.warn("{}", e.what());
+    }
+    return {host, false};
+}
+
+std::string SubscribeOuterFrames(const anvil::Host& host, Dispatcher* dispatcher, FrameStats* stats) {
     // plugin.toml requires anvil-game, so Anvil loads it first; without it no frame event would come.
     if (host.service<AnvilGameService>(ANVIL_GAME_SERVICE, ANVIL_GAME_SERVICE_VERSION) == nullptr) {
         return "anvil-game is not loaded";
@@ -38,10 +47,10 @@ std::string SubscribeOuterFrames(Dispatcher* dispatcher, FrameStats* stats) {
     return {};
 }
 
-std::string CountNestedFrames(FrameStats* stats) {
+std::string CountNestedFrames(const anvil::Host& host, FrameStats* stats) {
     try {
         // The hook lives as long as the process, like the stats it feeds.
-        anvil::Host{}.mid_hook(sym::nested_frame, [stats] { stats->OnNested(NowMs()); }).release();
+        host.mid_hook(sym::nested_frame, [stats] { stats->OnNested(NowMs()); }).release();
     } catch (const anvil::Error& e) {
         return e.what();
     }
