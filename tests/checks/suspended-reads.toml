@@ -1,0 +1,17 @@
+# Live check of an ironman game Anvil keeps Tongs suspended in (docs/design.md, "Ironman and multiplayer"): the reads
+# go on, and every input, navigation and game call is refused. Needs Anvil 1.29 or newer, which gives a suspended
+# plugin no events, and an ironman save in the playset's profile. Play it after a change to the frames, the modules or
+# what asks for the suspension, with the lab's check runner, hidden, on a shared slot:
+#   python -X utf8 -I scripts/check_set.py run <tongs>/tests/checks/suspended-reads.toml --prefix <name> \
+#       --anvil <anvil 1.29 build> --tongs <tongs>/build --tongs-tree <tongs>
+name = "suspended-reads"
+
+[defaults]
+playset = "vanilla"
+save = "m11ironman.eu4"
+minutes = 2
+
+[[check]]
+name = "ironman"
+driver = "suspended_reads.py"
+game_calls = true             # the module on, so that a game call meets the suspension and not its own switch

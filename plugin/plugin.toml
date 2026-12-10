@@ -35,6 +35,17 @@ id = "anvil-map"
 version = "^1"
 optional = true
 
+# The game's frames, on which every read of the game runs. Reads change nothing, so
+# Anvil does not suspend this module with the plugin: in ironman and multiplayer
+# the reads go on, and input, navigation and game calls are refused (Anvil 1.29
+# gives a suspended plugin no events, and without them no read would be answered).
+[[modules]]
+id = "reads"
+name = "Reads in ironman and multiplayer"
+description = "Lets scripts and agents go on reading the game where Anvil keeps Tongs suspended: in an ironman or multiplayer game you did not allow it in. Commands that change the game stay off there."
+affects_gameplay = false
+default = true
+
 # Game calls (console, save load; docs/adr/0001-game-calls-in-tongs.md): off
 # until the player turns the module on (enabled_modules = ["tongs.game_calls"]).
 # In ironman and multiplayer they need the module's own opt-in as well as Tongs'.
