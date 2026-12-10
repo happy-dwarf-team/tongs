@@ -3,7 +3,8 @@
 
 The save is an ironman one and anvil.toml does not allow Tongs there. Every read must answer `ok` within READ_LIMIT_S;
 every input, navigation and game call must answer that Anvil suspended Tongs; and the date, the pause, the speed and
-the map mode must be the same before and after.
+the map mode must be the same before and after. The game writes an ironman save by itself as soon as it has loaded
+it; the driver puts the save back, so that the check starts from the same game every time.
 
 driver.json: `reads` and `refused` (each request with its time and what it answered), `before` and `after`.
 
@@ -48,8 +49,11 @@ def ask(game, request):
 
 
 def body(check):
+    # The driver starts with the process, long before the load.
+    saves = {path: path.read_bytes() for path in (pathlib.Path(os.environ["LAB_USER_DIR"]) / "save games").glob("*.eu4")}
     ready(check)
     with check.game() as game:
+        game.call("frames")  # `ironman` and `multiplayer` join `state` once the main thread has read the mode
         state = game.state()
         check.set("before", {key: state.get(key) for key in UNCHANGED + ["ironman"]})
         check.expect(state.get("ironman"), "the game is an ironman game")
@@ -70,6 +74,8 @@ def body(check):
         check.set("after", {key: after.get(key) for key in UNCHANGED + ["ironman"]})
         for key in UNCHANGED:
             check.expect(state.get(key) == after.get(key), f"{key} unchanged: {state.get(key)} -> {after.get(key)}")
+    for path, data in saves.items():
+        path.write_bytes(data)
 
 
 check_driver.main(body)
