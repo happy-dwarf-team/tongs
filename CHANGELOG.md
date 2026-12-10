@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.1](https://github.com/happy-dwarf-team/tongs/compare/v0.39.0...v0.39.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **plugin:** keep the reads answering while Anvil 1.29 suspends Tongs ([#264](https://github.com/happy-dwarf-team/tongs/issues/264)) ([12e9725](https://github.com/happy-dwarf-team/tongs/commit/12e9725cf0f052b6b5c865b492ad2df36690c834))
+
 ## [0.39.0](https://github.com/happy-dwarf-team/tongs/compare/v0.38.0...v0.39.0) (2026-12-09)
 
 

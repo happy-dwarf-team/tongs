@@ -1,4 +1,4 @@
-version="0.39.0" # x-release-please-version
+version="0.39.1" # x-release-please-version
 tags={
 	"Utilities"
 }
