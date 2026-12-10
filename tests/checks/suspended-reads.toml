@@ -9,7 +9,7 @@ name = "suspended-reads"
 [defaults]
 playset = "vanilla"
 save = "m11ironman.eu4"
-minutes = 2
+minutes = 5
 
 [[check]]
 name = "ironman"
