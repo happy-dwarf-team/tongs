@@ -7,7 +7,7 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 # The direct dependency is pinned exactly; uv.lock pins the rest.
-dependencies = ["mcp==2.3.0"]
+dependencies = ["mcp==2.4.1"]
 
 [project.scripts]
 tongs-mcp = "tongs_mcp.server:main"
@@ -16,7 +16,7 @@ tongs-mcp = "tongs_mcp.server:main"
 dev = ["pytest==9.2.0"]
 
 [build-system]
-requires = ["uv_build>=0.9.28,<0.14"]
+requires = ["uv_build>=0.9.28,<0.15"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]
